@@ -1,0 +1,42 @@
+name: Build Draftfolio Windows EXE
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '*.py'
+      - '*.js'
+      - '*.html'
+      - 'requirements.txt'
+      - 'desktop/**'
+      - '.github/workflows/build-windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements.txt pyinstaller==6.11.1
+      - name: Run unit tests
+        run: python -X utf8 -m unittest -v
+      - name: Build Draftfolio.exe (Windows x64)
+        run: ./desktop/build.ps1
+      - name: Upload Draftfolio.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Draftfolio-Windows-x64
+          path: Draftfolio.exe
+          retention-days: 30

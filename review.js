@@ -21,7 +21,7 @@ function reviewEditor({start,original,mode,locked=[],focusId,add,onSave}) {
     <div class="ri-main"><div class="ri-bar ri-tools">
       <input aria-label="新意见来源" id="ri-owner" value="E1" list="ri-choices"><datalist id="ri-choices"></datalist>
       <button class="primary" id="ri-add">＋ 逐条添加</button><button id="ri-e">＋ 编辑</button>
-      <button id="ri-r">＋ 审稿人</button><select aria-label="筛选来源" id="ri-filter"></select></div>
+      <button id="ri-r">＋ 审稿人</button><button id="ri-ai" title="使用已配置的 AI 自动合并多行意见、识别来源并过滤署名和客套话">✨ AI 智能归位</button><button id="ri-merge" disabled title="勾选多条卡片后批量合并为一条">合并所选</button><label style="display:inline-flex;align-items:center;gap:4px;margin:0;font-size:13px"><input type="checkbox" id="ri-only" style="width:auto"> 仅看应答</label><select aria-label="筛选来源" id="ri-filter"></select></div>
       <small>原号可留空。Ctrl + Enter 继续同一来源。只有具体意见和候选意见进入回复表，其他段落作为背景保留。</small>
       <div id="ri-cards"></div>
     </div></div>
@@ -31,7 +31,8 @@ function reviewEditor({start,original,mode,locked=[],focusId,add,onSave}) {
   const get=k=>dlg.querySelector("#ri-"+k);
   const el=get("raw"),filterEl=get("filter"),who=get("owner");
   el.value=original||"";el.readOnly=!!original;
-  let undo=[],dirty=false,saving=false;
+  let undo=[],dirty=false,saving=false,selected=new Set(),onlyActive=false;
+  function syncMergeBtn(){const b=get("merge");b.disabled=selected.size<2;b.textContent=selected.size>1?"合并所选 ("+selected.size+")":"合并所选";}
   function tip(msg,bad=false){get("msg").textContent=msg;get("msg").className=bad?"warn":"";}
   function remember(){dirty=true;undo.push(JSON.stringify(rows));if(undo.length>40)undo.shift();get("undo").disabled=false;}
   function clearFilter(){filterEl.value="";}
@@ -56,21 +57,25 @@ function reviewEditor({start,original,mode,locked=[],focusId,add,onSave}) {
     draw();jump(i);
   }
   function draw(){
-    stats();get("cards").replaceChildren();
+    stats();selected=new Set([...selected].filter(i=>i>=0&&i<rows.length&&!protectedIds.has(rows[i].id)));syncMergeBtn();
+    get("cards").replaceChildren();
     rows.forEach((r,i)=>{
       if(filterEl.value&&filterEl.value!==r.source)return;
+      if(onlyActive&&!active(r))return;
       const card=document.createElement("div");card.id="ri-card-"+i;
       const protect=protectedIds.has(r.id);
       const paint=()=>card.className="ri-card"+(!active(r)?" note":r.role==="candidate"||!sourceOK(r.source)?" warned":"");
       paint();
-      card.innerHTML=`<div class="bar"><b>${i+1}</b>
+      card.innerHTML=`<div class="bar">${protect?"":`<input type="checkbox" class="ri-sel" aria-label="选中合并" style="width:auto" ${selected.has(i)?"checked":""}>`}<b>${i+1}</b>
        <input aria-label="来源" list="ri-choices" maxlength="5">
        <input class="ri-no" aria-label="原号" maxlength="40" placeholder="原号可空">
        <select aria-label="角色">${options(Object.entries(kinds),r.role)}</select>
        <select aria-label="分级">${options(["未指定","Major","Minor"].map(k=>[k,k]),r.severity)}</select>
        <small>${r.start?"L"+esc(r.start):"手录"}${protect?" · 已关联":""}</small></div>
        <textarea aria-label="意见内容" placeholder="一条意见可包含多段原文"></textarea><div class="bar"></div>`;
-      const [src,num,kind,level,body]=card.querySelectorAll("input,select,textarea");
+      const selBox=card.querySelector(".ri-sel");
+      if(selBox)selBox.onchange=()=>{if(selBox.checked)selected.add(i);else selected.delete(i);syncMergeBtn();};
+      const [src,num,kind,level,body]=card.querySelectorAll("input:not(.ri-sel),select,textarea");
       for(const [e,k] of [[src,"source"],[num,"num"],[kind,"role"],[level,"severity"],[body,"text"]]){
         e.value=r[k];e.onfocus=()=>e.dataset.touched="";
         e.oninput=()=>{
@@ -116,9 +121,54 @@ function reviewEditor({start,original,mode,locked=[],focusId,add,onSave}) {
     });
   }
   filterEl.onchange=()=>{if(sourceOK(filterEl.value))who.value=filterEl.value;draw();};
+  get("only").onchange=()=>{onlyActive=get("only").checked;draw();};
+  get("merge").onclick=()=>{
+    const idxs=[...selected].sort((a,b)=>a-b);
+    if(idxs.length<2)return;
+    if(!confirm("将选中的 "+idxs.length+" 条卡片合并到第 "+(idxs[0]+1)+" 条（保留其来源、编号与角色）？"))return;
+    remember();
+    const first=rows[idxs[0]];
+    first.text=idxs.map(i=>rows[i].text.trim()).filter(Boolean).join("\n\n");
+    for(let k=idxs.length-1;k>=1;k--)rows.splice(idxs[k],1);
+    selected.clear();draw();jump(idxs[0]);
+    tip("已合并 "+idxs.length+" 条卡片。");
+  };
   get("add").onclick=()=>insert(who.value);
   for(const prefix of ["E","R"])get(prefix.toLowerCase()).onclick=()=>{
     let n=1;while(rows.some(r=>r.source===prefix+n))n++;insert(prefix+n);
+  };
+  get("ai").onclick=async()=>{
+    if(saving)return;
+    if(protectedIds.size){
+      return tip("当前列表存在已关联回复或任务的意见，为保护已有进度，AI 全文归位仅适用于新建导入或尚未关联回复的列表。",true);
+    }
+    const sourceText=el.value.trim()||rows.map(r=>r.text).join("\n\n").trim();
+    if(!sourceText)return tip("请先在左侧粘贴或导入决定信原文",true);
+    const aiBtn=get("ai");
+    try{
+      const probe=await api("/api/ai-probe");
+      if(!probe.enabled)return tip("请先返回首页右上角「设置」中启用 API 接入，再使用 AI 智能归位。",true);
+      if(!confirm("将使用 "+(probe.alias||probe.model)+"（"+probe.url+"）对决定信进行 AI 智能分段与归位（自动合并多行意见、识别审稿人来源并过滤署名/客套话，可随时点击「撤销」恢复）。继续？"))return;
+      aiBtn.disabled=true;
+      aiBtn.textContent="AI 识别中...";
+      tip("正在调用 AI 进行智能分段与归位，请稍候...");
+      const res=await api("/api/ai-parse-reviews",{
+        text:sourceText,confirmed:true,url:probe.url,model:probe.model,revision:probe.revision
+      });
+      remember();
+      rows=res.rows.map(r=>({
+        id:null,initial:null,source:r.source,num:r.num||"",text:r.text,
+        start:r.start||0,group:r.group,severity:r.severity||"未指定",role:r.role||"comment"
+      }));
+      clearFilter();draw();
+      const commentCount=rows.filter(active).length,noteCount=rows.length-commentCount;
+      tip("AI 已完成归位：识别出 "+commentCount+" 条应答意见、"+noteCount+" 条背景/非意见段落。可继续微调或点击「撤销」恢复。");
+    }catch(err){
+      tip("AI 归位失败："+err.message,true);
+    }finally{
+      aiBtn.disabled=false;
+      aiBtn.textContent="✨ AI 智能归位";
+    }
   };
   get("undo").onclick=()=>{if(undo.length){rows=JSON.parse(undo.pop());clearFilter();draw();}};
   get("pick").onclick=()=>{
@@ -169,7 +219,7 @@ function reviewEditor({start,original,mode,locked=[],focusId,add,onSave}) {
     try{await onSave(rows,original?"":el.value);dlg.close();}catch(err){tip(err.message,true);}
     finally{saving=false;get("save").disabled=false;}
   };
-  tip(fresh?"请核对来源、原号和段落角色。":"修改将保存为新版本。已有回复保留，变动项需复核。");
+  tip(fresh?"请核对来源、原号和段落角色，也可点击「✨ AI 智能归位」自动整理。":"修改将保存为新版本。已有回复保留，变动项需复核。");
   dlg.showModal();draw();
   if(add)insert(start.find(r=>r.id===focusId&&sourceOK(r.source))?.source||"E1");
   else if(!rows.length)tip("暂未导入意见。可逐条添加，或先创建项目后补录。");

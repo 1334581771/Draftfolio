@@ -17,6 +17,18 @@ def check(ok, msg="输入不合法"):
         raise ValueError(msg)
 
 
+def _extract_pdf_text(raw):
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:
+        raise ValueError("当前环境未安装 pypdf，暂不支持解析 PDF") from exc
+    reader = PdfReader(io.BytesIO(raw))
+    pages = [(page.extract_text() or "").strip() for page in reader.pages]
+    text = "\n\n".join(p for p in pages if p)
+    check(text.strip(), "该 PDF 未提取到可选中文字（可能是扫描件），请先 OCR 或粘贴文本")
+    return text
+
+
 def unpack(f):
     raw = base64.b64decode(f["data"], validate=True)
     name = Path(f["name"]).name
@@ -57,8 +69,10 @@ def unpack(f):
             content = "\n".join(lines)
     elif ext in [".txt", ".md"]:
         content = raw.decode("utf-8-sig")
+    elif ext == ".pdf" and f["role"] in ("decision", "letter"):
+        content = _extract_pdf_text(raw)
     else:
-        check(f["role"].startswith("attachment"), "PDF 和图片仅作附件")
+        check(f["role"].startswith("attachment"), "PDF 和图片仅作附件（决定信与回复信支持 PDF）")
         content = ""
     check(len(content) < 600000, "文本过长")
     return info, raw, content
@@ -324,7 +338,76 @@ def audit(s):
     return issues
 
 
-def export(s, version):
+def _patch_docx(base_docx, base_blocks, current_blocks, mode, date_iso):
+    """Patch only modified paragraphs in the original DOCX XML, preserving figures, tables, equations, and styles."""
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(base_docx), "r") as zin:
+        xml_bytes = zin.read("word/document.xml")
+        root = ET.fromstring(
+            xml_bytes, ET.XMLParser(resolve_entities=False, no_network=True)
+        )
+        paragraphs = []
+        for p in root.iter(ns + "p"):
+            if any(a.tag in (ns + "del", ns + "moveFrom") for a in p.iterancestors()):
+                continue
+            txt = "".join(t.text or "" for t in p.iter(ns + "t"))
+            if txt.strip():
+                paragraphs.append((p, txt))
+        if len(paragraphs) != len(base_blocks):
+            return None
+        existing_ids = [
+            int(v)
+            for v in root.xpath("//@w:id", namespaces={"w": ns[1:-1]})
+            if str(v).isdigit()
+        ]
+        counter = [max(existing_ids, default=0) + 1]
+        for (p, _), old, new in zip(paragraphs, base_blocks, current_blocks):
+            if old == new:
+                continue
+            first_rpr = p.find(".//" + ns + "r/" + ns + "rPr")
+            keep = []
+            for child in list(p):
+                if child.tag in (
+                    ns + "pPr",
+                    ns + "bookmarkStart",
+                    ns + "bookmarkEnd",
+                ):
+                    keep.append(child)
+                p.remove(child)
+            for child in keep:
+                p.append(child)
+            runs_xml = _diff_runs(
+                old,
+                new,
+                mode=mode,
+                color="1D4ED8",
+                rev_counter=counter,
+                date_iso=date_iso,
+                base_rpr=first_rpr,
+            )
+            wrapper = ET.fromstring(
+                '<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                + runs_xml
+                + "</w:p>"
+            )
+            for child in list(wrapper):
+                p.append(child)
+        patched_xml = ET.tostring(
+            root, xml_declaration=True, encoding="UTF-8", standalone=True
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                if item.filename == "word/document.xml":
+                    zout.writestr(item, patched_xml)
+                else:
+                    zout.writestr(item, zin.read(item.filename))
+        raw_out = buf.getvalue()
+        Document(io.BytesIO(raw_out))
+        return raw_out
+
+
+def export(s, version, base_docx=None):
     from response_letter import letter, metadata, missing
 
     issues = audit(s)
@@ -334,7 +417,9 @@ def export(s, version):
     if not s["coverage"]:
         issues.append(["", "未提供完整决定信"])
     prefix = "DRAFT" if issues else "CHECKED"
+    date_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = io.BytesIO()
+    patched_ok = False
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
 
         def save(doc, name):
@@ -353,6 +438,14 @@ def export(s, version):
             return d
 
         for mode in ("clean", "marked", "track"):
+            if base_docx:
+                patched = _patch_docx(
+                    base_docx, s["base"], s["blocks"], mode, date_iso
+                )
+                if patched is not None:
+                    patched_ok = True
+                    z.writestr(prefix + "-" + mode + ".docx", patched)
+                    continue
             d = new()
             counter = [1]
             for old, w in zip(s["base"], s["blocks"], strict=True):
@@ -362,7 +455,7 @@ def export(s, version):
                     mode=mode,
                     color="1D4ED8",
                     rev_counter=counter,
-                    date_iso=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    date_iso=date_iso,
                 )
                 d._element.body.insert(
                     -1,
@@ -378,7 +471,11 @@ def export(s, version):
             "工作版本 " + str(version),
             "覆盖范围："
             + ("已提供决定信" if s["coverage"] else "仅所提供内容，决定信覆盖未知"),
-            "正文为纯文本重建，请在原件副本核对格式、图表、域与分页。",
+            (
+                "正文已基于原稿 DOCX 就地修补，保留原稿图表、表格、公式、样式及页眉页脚。"
+                if patched_ok
+                else "正文为纯文本重建，请在原件副本核对格式、图表、域与分页。"
+            ),
         ]
         report.extend(
             k + " " + f["name"] + " " + f["hash"] for k, f in s["docs"].items()

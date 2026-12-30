@@ -61,6 +61,14 @@ document.addEventListener("click", (e) => {
   const a = e.target.closest("[data-action]");
   if (a) run(actions[a.dataset.action]);
 });
+document.addEventListener("dblclick", (e) => {
+  const pEl = e.target.closest(".para");
+  if (pEl && view !== "原稿" && s) {
+    block = Number(pEl.id.slice(1));
+    render();
+    editBlock();
+  }
+});
 document.addEventListener("change", (e) => {
   if (e.target.dataset.change)
     run(() => actions[e.target.dataset.change](e.target.value));
@@ -82,6 +90,39 @@ async function api(op, data = {}, binary = false) {
   if (!res.ok) throw Error(await res.json());
   return binary ? res.blob() : res.json();
 }
+const clientId = id();
+let quitting = false;
+fetch("/api/client-open", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "X-RD": $("meta[name=token]").content,
+  },
+  body: JSON.stringify({ clientId }),
+}).catch(() => {});
+window.addEventListener("pagehide", () => {
+  if (quitting) return;
+  const token = $("meta[name=token]").content;
+  const body = JSON.stringify({ clientId, token });
+  try {
+    fetch("/api/client-close", {
+      method: "POST",
+      keepalive: true,
+      headers: { "Content-Type": "application/json", "X-RD": token },
+      body,
+    });
+  } catch (_) {}
+});
+async function quitApp() {
+  if (!confirm("确定完全退出 Draftfolio？后台服务将立即停止（请确保所有修改已保存）。"))
+    return;
+  quitting = true;
+  await api("/api/quit");
+  if (modal.open) modal.close();
+  shell.innerHTML =
+    '<main class="hub"><div class="card"><h2>Draftfolio 已完全退出</h2><p>后台服务已停止，您现在可以安全关闭此网页。</p></div></main>';
+  setTimeout(() => window.close(), 300);
+}
 async function download(op, data, name) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(await api(op, data, true));
@@ -100,21 +141,26 @@ function openProject(k) {
   location.hash = k;
   location.reload();
 }
-let defaultRoot = "";
+let defaultRoot = "",
+  showArchived = false;
 async function home() {
   const list = await api("/api/list");
   defaultRoot = list.root;
+  const archivedCount = list.projects.filter((p) => p.archived).length;
   actions = [];
-  shell.innerHTML = `<main class="hub"><div class="heading"><div><h1>Draftfolio <small>v0.2.0</small></h1><p>每次返修都是一个独立项目，稿件、审稿意见和回复保存在本机。</p></div>
+  shell.innerHTML = `<main class="hub"><div class="heading"><div><h1>Draftfolio <small>v0.3.0</small></h1><p>每次返修都是一个独立项目，稿件、审稿意见和回复保存在本机。</p></div>
  <div class="bar"><input type="search" id="search" placeholder="搜索项目" aria-label="搜索项目">
- ${button("新建项目", createProject, "primary")}<button class="gear" title="设置" aria-label="设置" data-action="${actions.push(showSettings) - 1}"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2h4l.6 2.6 2 .9 2.4-1.2 2.3 3.6-2 2 .1 3.6 2 2-2.4 4-2.6-1-1.9 1L14 22h-4l-.6-2.6-2-.9-2.4 1.2-2.4-4 2-2v-3.4l-2-2L5 4.4l2.5 1.1 2-.9z"/><circle cx="12" cy="12" r="3.3"/></svg></button></div></div>
+ ${archivedCount ? button(showArchived ? "隐藏已归档" : "已归档 (" + archivedCount + ")", () => { showArchived = !showArchived; home(); }, showArchived ? "active" : "") : ""}
+ ${button("新建项目", createProject, "primary")}<button class="gear" title="设置" aria-label="设置" data-action="${actions.push(showSettings) - 1}"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2h4l.6 2.6 2 .9 2.4-1.2 2.3 3.6-2 2 .1 3.6 2 2-2.4 4-2.6-1-1.9 1L14 22h-4l-.6-2.6-2-.9-2.4 1.2-2.4-4 2-2v-3.4l-2-2L5 4.4l2.5 1.1 2-.9z"/><circle cx="12" cy="12" r="3.3"/></svg></button>${button("完全退出", quitApp, "danger")}</div></div>
  <section id="cards"></section><div class="extras">${button("载入 PDI 演示材料", () => preview(null, true))} ${list.legacy.map((n) => button("从旧版复制 · " + n, () => preview(n))).join("")}</div></main>`;
   const base = actions.length;
   function draw() {
     actions.length = base;
     const term = $("#search").value.trim().toLowerCase();
-    const items = list.projects.filter((p) =>
-      [p.name, p.summary, p.file].join(" ").toLowerCase().includes(term),
+    const items = list.projects.filter(
+      (p) =>
+        (showArchived || !p.archived) &&
+        [p.name, p.summary, p.file].join(" ").toLowerCase().includes(term),
     );
     $("#cards").innerHTML =
       items
@@ -144,7 +190,7 @@ async function home() {
 function editProject(p) {
   popup(
     "编辑项目信息",
-    `<label>项目名称 <input id="rename" maxlength="100" value="${esc(p.name)}"></label><label>项目描述<textarea maxlength="300" id="description">${esc(p.summary)}</textarea></label>${button(
+    `<label>项目名称 <input id="rename" maxlength="100" value="${esc(p.name)}"></label><label>项目描述<textarea maxlength="300" id="description">${esc(p.summary)}</textarea></label><div class="bar">${button(
       "保存",
       async () => {
         await api("/api/metadata", {
@@ -156,11 +202,25 @@ function editProject(p) {
         await home();
       },
       "primary",
-    )}`,
+    )}${button(p.archived ? "取消归档" : "归档项目", async () => {
+      await api("/api/archive", { pid: p.pid, archived: !p.archived });
+      modal.close();
+      await home();
+    })}${button(
+      "从列表移除",
+      async () => {
+        if (!confirm("确定从项目列表移除「" + p.name + "」？\n（本机工作目录里的原件与导出文件不会被删除，仍保留在磁盘上。）"))
+          return;
+        await api("/api/delete-project", { pid: p.pid });
+        modal.close();
+        await home();
+      },
+      "danger",
+    )}</div>`,
   );
 }
 function createProject() {
-  shell.innerHTML = `<main class="importer">${button("← 我的项目", home)}<div class="card"><h2>新建返修项目</h2><input id="name" maxlength="100" placeholder="项目名称"><textarea id="description" maxlength="300" placeholder="项目描述（可选）"></textarea>${folderInput(defaultRoot)}<small>至少选择一份稿件。支持 DOCX、UTF-8 TXT 和 MD。附件另支持 PDF、PNG、JPG。</small>
+  shell.innerHTML = `<main class="importer">${button("← 我的项目", home)}<div class="card"><h2>新建返修项目</h2><input id="name" maxlength="100" placeholder="项目名称"><textarea id="description" maxlength="300" placeholder="项目描述（可选）"></textarea>${folderInput(defaultRoot)}<small>至少选择一份稿件（DOCX、TXT、MD；导出时 DOCX 原稿将就地修补以保留图表公式）。决定信与回复信另支持直接导入 PDF；附件支持 PDF、PNG、JPG。</small>
  ${Object.entries(roles)
    .map(
      ([k, n]) =>
@@ -313,7 +373,7 @@ function render() {
         (!severity || severity === r.severity) &&
         (!category || category === r.category),
     );
-  shell.innerHTML = `<header>${brand}<span class="projectName">${esc(projectName)}</span> ${button("项目", () => openProject(""))}${button("工作目录", projectFolder)}${button("原件与历史", versions)}${button("已有回复 " + s.letter.filter((l) => !l.assigned).length, inbox)}${button("MCP 工具", () => showServices(false))}${button("审稿回信", responsePanel)}${button("核查与导出", auditPanel)}</header>
+  shell.innerHTML = `<header>${brand}<span class="projectName">${esc(projectName)}</span> ${button("项目", () => openProject(""))}${button("工作目录", projectFolder)}${button("原件与历史", versions)}${button("已有回复 " + s.letter.filter((l) => !l.assigned).length, inbox)}${button("MCP 工具", () => showServices(false))}${button("审稿回信", responsePanel)}${button("核查与导出", auditPanel)}${button("完全退出", quitApp, "danger")}</header>
  <div id="tools" class="bar">待处理 ${rs.filter(err).length}/${rs.length}　独立任务 ${ts.filter((k) => !s.tasks[k].ok).length}/${ts.length}　未确认回复 ${rs.filter((r) => !r.approved).length}　待备材料 ${ts.filter((k) => s.tasks[k].material && !s.tasks[k].ok).length}　阻断 ${issues.length}
  ${!s.coverage ? '<b class="warn">覆盖未知</b>' : ""}</div>
  <div id="desk"><article><div class="bar sticky">${[
@@ -339,7 +399,7 @@ function render() {
  ${(view === "原稿" ? s.original : s.blocks)
    .map(
      (w, i) =>
-       `<div id="p${i}" class="para ${i === block ? "selected" : ""}" data-action="${
+       `<div id="p${i}" title="${view === "原稿" ? "" : "双击可直接编辑本段"}" class="para ${i === block ? "selected" : ""}" data-action="${
          actions.push(() => {
            if (view !== "原稿") {
              block = i;
@@ -404,8 +464,18 @@ function diff(i) {
 function edit(title, text, fn) {
   popup(
     title,
-    `<textarea rows="10" id="draft">${esc(text)}</textarea>${button("保存", () => fn($("#draft").value), "primary")}`,
+    `<textarea rows="10" id="draft">${esc(text)}</textarea><div class="bar">${button("保存", () => fn($("#draft").value), "primary")}<small>支持 Ctrl + Enter 快捷保存</small></div>`,
   );
+  const ta = $("#draft");
+  if (ta) {
+    ta.focus();
+    ta.onkeydown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.key.toLowerCase() === "s")) {
+        e.preventDefault();
+        run(() => fn(ta.value));
+      }
+    };
+  }
 }
 function editBlock() {
   edit(
@@ -440,7 +510,7 @@ function detail() {
      r.requirements.push({ id: id(), title, task });
      return save("新增要求");
    }
- })}
+ })}${button("✨ AI 拆分子要求", aiSplitRequirements)}${button("✨ AI 定位段落", aiLocateBlocks)}
  ${button("冲突与处置", () =>
    popup(
      "记录冲突",
@@ -458,7 +528,7 @@ function detail() {
  <h3>逐条回复 · ${r.approved ? "已确认" : r.reply ? "待核对" : "缺失"}</h3>
  <blockquote>${esc(r.reply || "尚无回复")}</blockquote>
  <div class="bar">${button(r.approved ? "解锁复核" : "编辑回复", () => (r.approved ? change(r, "approved", false) : edit("编辑独立回复", r.reply, (x) => change(r, "reply", x))))}
- ${button("已有回复", inbox)}${button("AI 提议", assistant)}
+ ${button("已有回复", inbox)}${button("AI 提议", () => assistant(false))}${button("✨ AI 起草回复", () => assistant(true))}
  ${!r.requirementsReview && !r.approved && r.reply.trim() && r.requirements.every((q) => s.tasks[q.task].ok) ? button("确认回复", () => change(r, "approved", true), "primary") : ""}</div>`
  }`;
 }
@@ -672,7 +742,104 @@ function auditPanel() {
   );
 }
 
-async function assistant() {
+async function aiSplitRequirements() {
+  const probe = await api("/api/ai-probe");
+  if (!probe.enabled) throw Error("请先返回首页，在右上角「设置」中启用 API 接入。");
+  if (
+    !confirm(
+      "将使用 " +
+        (probe.alias || probe.model) +
+        " 拆解当前审稿意见为多条可逐项核对的子要求。继续？",
+    )
+  )
+    return;
+  const res = await api("ai-split-requirements", {
+    confirmed: true,
+    url: probe.url,
+    model: probe.model,
+    revision: probe.revision,
+    reviewId: row.id,
+  });
+  const list = res.requirements || [];
+  popup(
+    "AI 拆分子要求 · " + list.length + " 条",
+    `<p>请核对拆解结果，可选择追加到当前子要求，或替换尚未绑定证据的初始要求。</p>` +
+      list.map((t, i) => `<div class="task"><b>${i + 1}.</b> ${esc(t)}</div>`).join("") +
+      `<div class="bar">${button(
+        "追加为子要求",
+        () => {
+          for (const title of list) {
+            const task = id();
+            s.tasks[task] = fresh(title);
+            row.requirements.push({ id: id(), title, task });
+          }
+          return save("AI 拆分子要求");
+        },
+        "primary",
+      )}${
+        row.requirements.every((q) => !s.tasks[q.task].links.length && !s.tasks[q.task].ok)
+          ? button("替换当前未处理子要求", () => {
+              row.requirements = list.map((title) => {
+                const task = id();
+                s.tasks[task] = fresh(title);
+                return { id: id(), title, task };
+              });
+              return save("AI 替换子要求");
+            })
+          : ""
+      }</div>`,
+  );
+}
+async function aiLocateBlocks() {
+  const probe = await api("/api/ai-probe");
+  if (!probe.enabled) throw Error("请先返回首页，在右上角「设置」中启用 API 接入。");
+  if (
+    !confirm(
+      "将使用 " +
+        (probe.alias || probe.model) +
+        " 扫描论文段落，自动推荐与当前审稿意见最相关的段落。继续？",
+    )
+  )
+    return;
+  const res = await api("ai-locate-blocks", {
+    confirmed: true,
+    url: probe.url,
+    model: probe.model,
+    revision: probe.revision,
+    reviewId: row.id,
+  });
+  const targetTask =
+    row.requirements.find((q) => !s.tasks[q.task].ok)?.task ||
+    row.requirements[0]?.task;
+  popup(
+    "AI 推荐相关段落 · " + res.matches.length + " 处",
+    res.matches
+      .map(
+        (m) => `<div class="task"><b>${esc(m.label)}</b> · ${esc(m.reason)}<pre>${esc(m.preview)}</pre><div class="bar">${button("跳转查看", () => {
+          block = m.block;
+          view = "工作稿";
+          modal.close();
+          render();
+          $("#p" + m.block)?.scrollIntoView({ block: "center" });
+        })}${
+          targetTask
+            ? button(
+                "绑定 " + m.label + " 为证据",
+                () => {
+                  const t = s.tasks[targetTask];
+                  const k = String(m.block);
+                  if (!t.links.includes(k)) t.links = [...t.links, k];
+                  return save("AI 定位并绑定 " + m.label);
+                },
+                "primary",
+              )
+            : ""
+        }</div></div>`,
+      )
+      .join(""),
+  );
+}
+async function assistant(draftReply = false) {
   const config = await api("/api/settings/get");
   if (!config.api.enabled)
     throw Error("请返回首页，在右上角设置中启用 API 接入。");
@@ -680,11 +847,37 @@ async function assistant() {
     reviewId = row.id,
     blockId = block;
   let messages = [];
+  const linkedIdx = [
+    ...new Set(
+      row.requirements
+        .flatMap((q) => s.tasks[q.task].links)
+        .filter((k) => /^\d+$/.test(k))
+        .map(Number),
+    ),
+  ];
+  const ctxBlocks = (linkedIdx.length ? linkedIdx : [block]).map(
+    (i) =>
+      `[P${i + 1} 修改前] ${s.base[i] || ""}\n[P${i + 1} 修改后] ${s.blocks[i] || ""}`,
+  );
+  const initialContext = draftReply
+    ? [
+        `审稿意见 (${tag(row)}):`,
+        row.text,
+        "关联文稿修改对照:",
+        ...ctxBlocks,
+        row.reply ? "已有回复草稿:\n" + row.reply : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+    : [tag(row), row.text, s.blocks[block], row.reply].join("\n");
+  const defaultInstruction = draftReply
+    ? "请根据上述审稿意见与文稿修改前后对照，起草一段礼貌、专业、客观的英文 Response to Reviewer 回复（先感谢意见，说明具体修改内容并引用修改后的关键句，保留所有原始数字与单位，不捏造实验）。"
+    : "";
   popup(
-    "候选提议 · " + esc(alias || model),
+    (draftReply ? "AI 起草回复 · " : "候选提议 · ") + esc(alias || model),
     `<p>${esc(url)} · 可能远程处理并计费。仅发送下方材料及本次对话，发送前请脱敏。</p><pre id="past"></pre>
- <textarea rows="9" id="message">${esc([tag(row), row.text, s.blocks[block], row.reply].join("\n"))}</textarea>
- <input id="instruction" style="width:100%" placeholder="本轮指令，例如仅返回润色后的段落">
+ <textarea rows="9" id="message">${esc(initialContext)}</textarea>
+ <input id="instruction" style="width:100%" value="${esc(defaultInstruction)}" placeholder="本轮指令，例如仅返回润色后的段落">
  ${button(
    "确认并发送",
    async () => {
@@ -941,7 +1134,13 @@ async function showServices(manage = true) {
    manage
      ? `<label>导入 MCP 配置（HTTP）<textarea rows="7" id="mcpJson" spellcheck="false" autocomplete="off" placeholder='{"mcpServers":{"example":{"type":"http","url":"http://127.0.0.1:4878/mcp","headers":{"Authorization":"Bearer …"}}}}'></textarea></label>
  <small>粘贴完整 JSON。同名服务会覆盖原配置。请求头由 Windows 加密保存在本机，不随项目导出。</small>
- ${button(
+ <div class="bar">${button("填入本机 Word/WPS MCP 模板", () => {
+   $("#mcpJson").value = JSON.stringify(
+     { mcpServers: { "word-wps": { type: "http", url: "http://127.0.0.1:8790/mcp" } } },
+     null,
+     2,
+   );
+ })}${button(
    "保存 MCP 配置",
    async () => {
      let config;
@@ -962,7 +1161,7 @@ async function showServices(manage = true) {
      await showServices();
    },
    "primary",
- )}`
+ )}</div>`
      : ""
  }</section>`,
   );
@@ -1126,7 +1325,7 @@ function folderInput(path) {
   )}</div><small>在所选位置自动创建「项目名-独立编号」子文件夹，避免混入其他文件。</small>`;
 }
 async function storageSettings() {
-  const { path } = await api("/api/storage");
+  const { path, autoExit } = await api("/api/storage");
   popup(
     "设置",
     tabs("storage") +
@@ -1143,12 +1342,13 @@ async function storageSettings() {
      modal.close();
    },
    "primary",
- )}</section><hr>${button("退出程序", async () => {
-   if (!confirm("保存好所有窗口的内容后再退出。确定停止本机服务？")) return;
-   await api("/api/quit");
-   modal.close();
-   shell.innerHTML = "<main><h2>Draftfolio 已退出</h2>可以关闭此页面。</main>";
- })}`,
+ )}
+ <hr>
+ <label><input type="checkbox" id="autoExit" ${autoExit ? "checked" : ""}> 关闭所有 Draftfolio 网页标签后自动退出后台服务（约 6 秒无新连接后停止）</label>
+ ${button("保存后台退出设置", async () => {
+   await api("/api/auto-exit", { enabled: $("#autoExit").checked });
+   alert("已保存后台退出设置");
+ })}</section><hr>${button("完全退出程序", quitApp, "danger")}`,
   );
 }
 async function projectFolder() {

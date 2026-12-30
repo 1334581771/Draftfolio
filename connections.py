@@ -195,15 +195,15 @@ def active(a):
     return a["entries"][a["selected"]]
 
 
-def generate(a, p):
+def generate(a, p, system_prompt=None, max_tokens=4096, timeout=60):
     m = active(a)
     protocol = m["protocol"]
-    seq = messages(p)
+    seq = messages(p, system_prompt=system_prompt)
     body = dict(model=m["id"])
     headers = {"Content-Type": "application/json"}
     if protocol == "anthropic":
         headers.update({"x-api-key": a["key"], "anthropic-version": "2023-06-01"})
-        body.update(system=seq[0]["content"], messages=seq[1:], max_tokens=4096)
+        body.update(system=seq[0]["content"], messages=seq[1:], max_tokens=max_tokens)
         path = "/messages"
     else:
         if a["key"]:
@@ -215,7 +215,7 @@ def generate(a, p):
             path = "/responses"
             body.update(input=seq)
     req = Request(a["url"] + (m["suffix"] or path), json.dumps(body).encode(), headers)
-    with build_opener(ProxyHandler({}), NoRedirect()).open(req, timeout=60) as res:
+    with build_opener(ProxyHandler({}), NoRedirect()).open(req, timeout=timeout) as res:
         data = json.loads(res.read(4000000))
     if protocol == "chat":
         out = data["choices"][0]

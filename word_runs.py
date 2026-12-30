@@ -1,5 +1,6 @@
-"""Render inline WordprocessingML for Draftfolio's text-only exports."""
+"""Render inline WordprocessingML for Draftfolio's exports and in-place DOCX patching."""
 
+from copy import deepcopy
 from difflib import SequenceMatcher
 import re
 from lxml import etree
@@ -8,7 +9,7 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 TOKENS = re.compile(r"[A-Za-z0-9’'-]+|\s+|.", re.S)
 
 
-def _diff_runs(orig, current, *, mode, color, rev_counter, date_iso):
+def _diff_runs(orig, current, *, mode, color, rev_counter, date_iso, base_rpr=None):
     root = etree.Element("runs", nsmap={"w": W[1:-1]})
 
     def emit(text, kind="equal"):
@@ -27,8 +28,16 @@ def _diff_runs(orig, current, *, mode, color, rev_counter, date_iso):
             )
             rev_counter[0] += 1
         run = etree.SubElement(parent, W + "r")
+        if base_rpr is not None:
+            props = deepcopy(base_rpr)
+            run.append(props)
+        else:
+            props = None
         if mode == "marked" and kind == "ins":
-            props = etree.SubElement(run, W + "rPr")
+            if props is None:
+                props = etree.SubElement(run, W + "rPr")
+            for existing_color in props.findall(W + "color"):
+                props.remove(existing_color)
             etree.SubElement(props, W + "color", {W + "val": color})
         node = etree.SubElement(run, W + ("delText" if kind == "del" else "t"))
         node.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")

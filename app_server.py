@@ -15,6 +15,47 @@ HOME = Path(os.environ.get("DRAFTFOLIO_HOME", ROOT))
 DB = HOME / "revisedesk.sqlite3"
 TOKEN = secrets.token_hex()
 
+CLIENT_LOCK = threading.Lock()
+ACTIVE_CLIENTS = set()
+SEEN_CLIENT = False
+SHUTDOWN_TIMER = None
+AUTO_EXIT_GRACE = 6.0
+
+
+def cancel_shutdown_timer():
+    global SHUTDOWN_TIMER
+    with CLIENT_LOCK:
+        if SHUTDOWN_TIMER is not None:
+            SHUTDOWN_TIMER.cancel()
+            SHUTDOWN_TIMER = None
+
+
+def auto_exit_enabled(db):
+    row = db.execute("SELECT value FROM preferences WHERE key='auto_exit'").fetchone()
+    return True if row is None else row[0] != "0"
+
+
+def schedule_auto_shutdown(server):
+    global SHUTDOWN_TIMER
+
+    def _maybe_shutdown():
+        global SHUTDOWN_TIMER
+        with CLIENT_LOCK:
+            SHUTDOWN_TIMER = None
+            should_stop = SEEN_CLIENT and not ACTIVE_CLIENTS
+        if should_stop:
+            server.shutdown()
+
+    with CLIENT_LOCK:
+        if SHUTDOWN_TIMER is not None:
+            SHUTDOWN_TIMER.cancel()
+            SHUTDOWN_TIMER = None
+        if SEEN_CLIENT and not ACTIVE_CLIENTS:
+            timer = threading.Timer(AUTO_EXIT_GRACE, _maybe_shutdown)
+            timer.daemon = True
+            SHUTDOWN_TIMER = timer
+            timer.start()
+
 
 def init():
     with closing(sqlite3.connect(DB)) as db:
@@ -25,6 +66,7 @@ def init():
         CREATE TABLE IF NOT EXISTS folders(pid PRIMARY KEY,path TEXT);
         CREATE TABLE IF NOT EXISTS originals(pid,hash,body,PRIMARY KEY(pid,hash));
         CREATE TABLE IF NOT EXISTS versions(pid,v,request,event,state,created DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(pid,v),UNIQUE(pid,request));
+        CREATE TABLE IF NOT EXISTS archived(pid PRIMARY KEY);
         """)
 
 
@@ -140,12 +182,75 @@ def handle(db, path, p):
             db.execute(
                 "INSERT OR REPLACE INTO preferences VALUES('root',?)", (str(base),)
             )
-        return dict(path=str(workspace.root(db)))
+        return dict(path=str(workspace.root(db)), autoExit=auto_exit_enabled(db))
+    if path == "/api/auto-exit":
+        if "enabled" in p:
+            val = "1" if p["enabled"] else "0"
+            db.execute("INSERT OR REPLACE INTO preferences VALUES('auto_exit',?)", (val,))
+            if val == "0":
+                cancel_shutdown_timer()
+        return dict(enabled=auto_exit_enabled(db))
     if path == "/api/pick":
         return dict(path=workspace.pick())
     if path.startswith("/api/settings/"):
         return connections.settings(path.split("/")[-1], p)
+    if path == "/api/ai-probe":
+        a = connections.read()["api"]
+        if not a.get("enabled"):
+            return dict(enabled=False)
+        m = connections.active(a)
+        return dict(
+            enabled=True,
+            url=a["url"],
+            model=m["id"],
+            alias=m["alias"],
+            revision=a["revision"],
+        )
+    if path == "/api/ai-parse-reviews":
+        a = connections.read()["api"]
+        m = connections.active(a)
+        check(
+            p.get("confirmed") is True
+            and p.get("url") == a["url"]
+            and p.get("revision") == a["revision"]
+            and p.get("model") == m["id"],
+            "配置已变化，请重新确认发送范围",
+        )
+        rows = review_input.ai_parse_reviews(
+            p.get("text", ""),
+            lambda msg, sys_prompt: connections.generate(
+                a,
+                dict(message=msg),
+                system_prompt=sys_prompt,
+                max_tokens=8192,
+                timeout=120,
+            ),
+        )
+        return dict(rows=rows, model=m["id"], alias=m["alias"])
+    if path == "/api/archive":
+        pid = p["pid"]
+        check(
+            db.execute("SELECT 1 FROM projects WHERE pid=?", (pid,)).fetchone(),
+            "项目不存在",
+        )
+        if p.get("archived"):
+            db.execute("INSERT OR IGNORE INTO archived VALUES(?)", (pid,))
+        else:
+            db.execute("DELETE FROM archived WHERE pid=?", (pid,))
+        return dict(pid=pid, archived=bool(p.get("archived")))
+    if path == "/api/delete-project":
+        pid = p["pid"]
+        check(
+            db.execute("DELETE FROM projects WHERE pid=?", (pid,)).rowcount,
+            "项目不存在",
+        )
+        for tbl in ("descriptions", "folders", "originals", "versions", "archived"):
+            db.execute(f"DELETE FROM {tbl} WHERE pid=?", (pid,))
+        return dict(deleted=pid)
     if path == "/api/list":
+        archived_set = {
+            r[0] for r in db.execute("SELECT pid FROM archived").fetchall()
+        }
         cards = []
         for key, name, summary, raw, date, color in db.execute("""
             SELECT p.pid,p.name,d.summary,v.state,v.created,p.rowid
@@ -166,6 +271,7 @@ def handle(db, path, p):
                     done=sum(r["id"] not in blocked for r in rows),
                     updated=date,
                     color=(color - 1) % 6,
+                    archived=key in archived_set,
                 )
             )
         return dict(projects=cards, legacy=list(legacy()), root=str(workspace.root(db)))
@@ -312,7 +418,36 @@ def handle(db, path, p):
             buf = io.BytesIO()
             rl.letter(s, audit(s)).save(buf)
             return workspace.output(db, pid, v, buf.getvalue())
-        return workspace.output(db, pid, v, export(s, v), True)
+        base_docx = None
+        base_doc = s["docs"].get("v1") or s["docs"].get("v0")
+        if base_doc and base_doc["name"].lower().endswith(".docx"):
+            rec = db.execute(
+                "SELECT body FROM originals WHERE pid=? AND hash=?",
+                (pid, base_doc["hash"]),
+            ).fetchone()
+            if rec:
+                base_docx = rec[0]
+        return workspace.output(db, pid, v, export(s, v, base_docx=base_docx), True)
+    if op in ("ai-split-requirements", "ai-locate-blocks"):
+        a = connections.read()["api"]
+        m = connections.active(a)
+        check(
+            p.get("confirmed") is True
+            and p.get("url") == a["url"]
+            and p.get("revision") == a["revision"]
+            and p.get("model") == m["id"],
+            "配置已变化，请重新确认发送范围",
+        )
+        target_row = next((r for r in s["rows"] if r["id"] == p.get("reviewId")), None)
+        check(target_row is not None, "未找到对应审稿意见")
+        gen = lambda msg, sys_prompt: connections.generate(
+            a, dict(message=msg), system_prompt=sys_prompt, max_tokens=4096, timeout=90
+        )
+        if op == "ai-split-requirements":
+            titles = review_input.ai_split_requirements(target_row["text"], gen)
+            return dict(requirements=titles, model=m["id"], alias=m["alias"])
+        matches = review_input.ai_locate_blocks(target_row["text"], s["blocks"], gen)
+        return dict(matches=matches, model=m["id"], alias=m["alias"])
     if op in ("probe", "proposals"):
         a = connections.read()["api"]
         model = connections.active(a)["id"]
@@ -481,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
                 dict(
                     app="ReviseDesk",
                     version=2,
-                    release="0.2.0",
+                    release="0.3.0",
                     settings=True,
                     letters=True,
                     folders=True,
@@ -503,19 +638,45 @@ class Handler(BaseHTTPRequestHandler):
         self.send({}, 404)
 
     def do_POST(self):
+        global SEEN_CLIENT
         if (
             not self.valid()
             or self.headers.get("Origin") != "http://" + self.headers["Host"]
-            or self.headers.get("X-RD") != TOKEN
         ):
             return self.send({}, 403)
         try:
             n = int(self.headers["Content-Length"])
             check(0 < n <= 64000000, "请求过大")
             p = json.loads(self.rfile.read(n))
+            hdr_token = self.headers.get("X-RD")
+            if hdr_token != TOKEN and not (
+                self.path == "/api/client-close"
+                and isinstance(p, dict)
+                and p.get("token") == TOKEN
+            ):
+                return self.send({}, 403)
+            if self.path == "/api/client-open":
+                cid = str(p.get("clientId", "")).strip()[:100]
+                if cid:
+                    with CLIENT_LOCK:
+                        ACTIVE_CLIENTS.add(cid)
+                        SEEN_CLIENT = True
+                    cancel_shutdown_timer()
+                return self.send({})
+            if self.path == "/api/client-close":
+                cid = str(p.get("clientId", "")).strip()[:100]
+                with CLIENT_LOCK:
+                    ACTIVE_CLIENTS.discard(cid)
+                    empty = SEEN_CLIENT and not ACTIVE_CLIENTS
+                if empty:
+                    with closing(sqlite3.connect(DB, timeout=10)) as db:
+                        if auto_exit_enabled(db):
+                            schedule_auto_shutdown(self.server)
+                return self.send({})
             if self.path == "/api/quit":
+                cancel_shutdown_timer()
                 self.send({})
-                threading.Thread(target=self.server.shutdown).start()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             with closing(sqlite3.connect(DB, timeout=10)) as db, db:
                 if self.path.endswith(
@@ -531,6 +692,9 @@ class Handler(BaseHTTPRequestHandler):
                         "/correct-reviews",
                         "/exports",
                         "/letter-docx",
+                        "/auto-exit",
+                        "/archive",
+                        "/delete-project",
                     )
                 ):
                     db.execute("BEGIN IMMEDIATE")
@@ -570,7 +734,11 @@ def main():
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     if args.open_browser:
         webbrowser.open("http://127.0.0.1:" + str(args.port))
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    finally:
+        cancel_shutdown_timer()
+        server.server_close()
 
 
 if __name__ == "__main__":
