@@ -558,6 +558,21 @@
         padding: 10px;
       }
     }
+    .letterFields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+    }
+    .letterFields label {
+      margin: 0;
+    }
+    .letterFields input {
+      display: block;
+      width: 100%;
+    }
+    .letterFields label:first-child {
+      grid-column: 1/-1;
+    }
   </style>
   <div id="shell"></div>
   <dialog></dialog>

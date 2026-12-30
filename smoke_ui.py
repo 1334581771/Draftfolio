@@ -53,6 +53,19 @@ def main():
         page.locator("#draft").fill("PDI 0.16")
         click("保存")
         assert "待处理 4/4" in page.locator("body").inner_text()
+        click("审稿回信")
+        page.locator("#letter-journal").fill("Example Journal")
+        click("保存回信信息")
+        assert page.input_value("#letter-journal") == "Example Journal"
+        with page.expect_download() as letter:
+            click("下载 Word 回信")
+        from docx import Document
+
+        d = Document(letter.value.path())
+        assert len(d.tables) == 4
+        assert "Example Journal" in d.paragraphs[3].text
+        assert any("0.16" in p.text for p in d.paragraphs)
+        click("关闭")
         click("核查与导出")
         with page.expect_download() as dl:
             click("下载四份 Word 与内部核查表")

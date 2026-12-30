@@ -320,7 +320,14 @@ def audit(s):
 
 
 def export(s, version):
+    from response_letter import letter, metadata, missing
+
     issues = audit(s)
+    fields = missing(metadata(s))
+    if fields:
+        issues.append(["", "回信信息待补全 " + ", ".join(fields)])
+    if not s["coverage"]:
+        issues.append(["", "未提供完整决定信"])
     prefix = "DRAFT" if issues else "CHECKED"
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
@@ -361,27 +368,7 @@ def export(s, version):
                     ),
                 )
             save(d, mode)
-        d = new()
-        d.add_heading("Response letter", 0)
-        d.add_paragraph(s["intro"])
-        sources = list(
-            dict.fromkeys(r["source"] for r in s["rows"] if r["kind"] == "comment")
-        )
-        for src in sorted(sources, key=lambda x: (x != "E1", not x.startswith("E"))):
-            d.add_heading(
-                {"E": "Editor", "R": "Reviewer", "O": "Editorial office"}.get(
-                    src[:1], "Unknown"
-                )
-                + " "
-                + src,
-                1,
-            )
-            for r in s["rows"]:
-                if r["source"] == src and r["kind"] == "comment":
-                    d.add_paragraph(r["text"]).runs[0].bold = True
-                    d.add_paragraph(r["reply"] or "[Missing response]")
-        d.add_paragraph(s["ending"])
-        save(d, "responses")
+        save(letter(s, issues), "responses")
         report = [
             "工作版本 " + str(version),
             "覆盖范围："

@@ -296,7 +296,7 @@ function render() {
         (!severity || severity === r.severity) &&
         (!category || category === r.category),
     );
-  shell.innerHTML = `<header>${brand}<span class="projectName">${esc(projectName)}</span> ${button("项目", () => openProject(""))}${button("原件与历史", versions)}${button("已有回复 " + s.letter.filter((l) => !l.assigned).length, inbox)}${button("MCP 工具", () => showServices(false))}${button("核查与导出", auditPanel)}</header>
+  shell.innerHTML = `<header>${brand}<span class="projectName">${esc(projectName)}</span> ${button("项目", () => openProject(""))}${button("原件与历史", versions)}${button("已有回复 " + s.letter.filter((l) => !l.assigned).length, inbox)}${button("MCP 工具", () => showServices(false))}${button("审稿回信", responsePanel)}${button("核查与导出", auditPanel)}</header>
  <div id="tools" class="bar">待处理 ${rs.filter(err).length}/${rs.length}　独立任务 ${ts.filter((k) => !s.tasks[k].ok).length}/${ts.length}　未确认回复 ${rs.filter((r) => !r.approved).length}　待备材料 ${ts.filter((k) => s.tasks[k].material && !s.tasks[k].ok).length}　阻断 ${issues.length}
  ${!s.coverage ? '<b class="warn">覆盖未知</b>' : ""}</div>
  <div id="desk"><article><div class="bar sticky">${[
@@ -1008,4 +1008,91 @@ async function showTools(server, manage) {
   $("#toolList").onchange = selectTool;
   find();
 }
-modal.addEventListener("close", () => { if (!modal.open) modal.replaceChildren(); });
+modal.addEventListener("close", () => {
+  if (!modal.open) modal.replaceChildren();
+});
+async function responsePanel() {
+  const data = await api("letter-preview");
+  const fields = {
+    title: "稿件标题",
+    authors: "作者",
+    journal: "期刊",
+    number: "稿件编号",
+    round: "返修轮次",
+    date: "回信日期",
+    author: "通讯作者",
+    email: "邮箱",
+    unit: "单位",
+    address: "地址",
+  };
+  const candidates = data.entries.filter((e) => !e.existing && e.reply);
+  const dirty = () =>
+    Object.keys(fields).some(
+      (k) => $("#letter-" + k).value.trim() !== (data.info[k] || ""),
+    );
+  async function persist() {
+    const info = Object.fromEntries(
+      Object.keys(fields).map((k) => [k, $("#letter-" + k).value.trim()]),
+    );
+    s.letterInfo = info;
+    await save("保存回信信息");
+  }
+  popup(
+    "生成审稿回信",
+    `<div class="bar">
+ ${button("保存回信信息", async () => {
+   await persist();
+   await responsePanel();
+ })}
+ ${button(
+   "下载 Word 回信",
+   async () => {
+     if (dirty()) await persist();
+     await download("letter-docx", {}, "Response_to_Reviewers.docx");
+   },
+   "primary",
+ )}</div>
+ <p>${data.template ? "已载入 Word 模板" : "使用内置回信版式"} · ${data.entries.length} 条意见 · ${candidates.length} 条候选回复 · ${data.summary.length} 处段落修改</p>
+ <small>请核对自动识别的信息。已有回复优先保留，空缺处根据绑定证据生成草稿。未签收或信息不完整时，Word 会标注 DRAFT。段落号按工作稿计算。</small>
+ <details open><summary>稿件与署名</summary><div class="letterFields">${Object.entries(
+   fields,
+ )
+   .map(
+     ([k, label]) =>
+       `<label>${label}<input id="letter-${k}" value="${esc(data.info[k])}" placeholder="${["email", "unit", "address"].includes(k) ? "选填" : "待填写"}"></label>`,
+   )
+   .join("")}</div></details>
+ <details><summary>修改摘要（最多展示前三处）</summary>${
+   data.summary
+     .slice(0, 3)
+     .map((x) => `<pre>${esc(x)}</pre>`)
+     .join("") || "暂无导入后的段落修改"
+ }</details>
+ ${data.entries
+   .map(
+     (
+       e,
+     ) => `<div class="task"><b>${esc(e.code)} · ${e.approved ? "已确认" : e.existing ? "已有回复" : e.reply ? "自动草稿" : "缺少回复依据"}</b>
+ <blockquote>${esc(e.comment)}</blockquote><pre>${esc(e.reply || "请先绑定正文证据或手写回复")}</pre>
+ <small>${esc(e.changes)}<br>${esc(e.location)}</small>
+ ${button("定位意见", async () => {
+   if (dirty()) await persist();
+   filter = severity = category = "";
+   go(s.rows.find((r) => r.id === e.id));
+ })}
+ ${
+   !e.existing && e.reply
+     ? button("采用为回复草稿", async () => {
+         if (dirty()) await persist();
+         const r = s.rows.find((x) => x.id === e.id);
+         if (r.reply.trim() || r.approved) throw Error("已有回复，请先核对");
+         r.reply = e.reply;
+         await save("采用回信草稿 " + e.code);
+         await responsePanel();
+       })
+     : ""
+ }</div>`,
+   )
+   .join("")}`,
+  );
+}

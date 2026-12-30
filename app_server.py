@@ -231,7 +231,37 @@ def handle(db, path, p):
         return dict(version=prev[0])
     if v != p["baseVersion"]:
         raise FileExistsError
-    if op == "exports":
+    if op in ("exports", "letter-preview", "letter-docx"):
+        import response_letter as rl
+        from revision import unpack
+        import io
+
+        extra = []
+        for role in ("decision", "letter"):
+            if role in s["docs"]:
+                f = s["docs"][role]
+                raw = db.execute(
+                    "SELECT body FROM originals WHERE pid=? AND hash=?",
+                    (pid, f["hash"]),
+                ).fetchone()[0]
+                extra.append(
+                    unpack(dict(role=role, name=f["name"], data=base64.b64encode(raw)))[
+                        2
+                    ][:6000]
+                )
+        s["letterInfo"] = rl.metadata(s, "\n".join(extra))
+        if op == "letter-preview":
+            return dict(
+                info=s["letterInfo"],
+                entries=rl.plan(s),
+                summary=rl.summary(s),
+                missing=rl.missing(s["letterInfo"]),
+                template=rl.TEMPLATE.exists(),
+            )
+        if op == "letter-docx":
+            buf = io.BytesIO()
+            rl.letter(s, audit(s)).save(buf)
+            return buf.getvalue()
         return export(s, v)
     if op in ("probe", "proposals"):
         a = connections.read()["api"]
@@ -383,7 +413,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if self.valid() and path == "/health":
-            return self.send(dict(app="ReviseDesk", version=2, settings=True))
+            return self.send(
+                dict(app="ReviseDesk", version=2, settings=True, letters=True)
+            )
         if self.valid() and path in ("/", "/desk.js"):
             if path == "/":
                 return self.send(

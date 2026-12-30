@@ -56,7 +56,9 @@ class Revision(unittest.TestCase):
             self.assertIn("<w:ins ", xml)
             self.assertIn("<w:del ", xml)
             text = "\n".join(p.text for p in read("responses").paragraphs)
-            self.assertLess(text.index("Editor E1"), text.index("Reviewer R10"))
+            self.assertLess(
+                text.index("Editor / Associate Editor"), text.index("Reviewer #10")
+            )
             self.assertIn("Missing response", text)
 
     def test_version(self):
@@ -302,3 +304,35 @@ class Revision(unittest.TestCase):
         rows = [r for r in parse(text, True) if r["reply"]]
         self.assertEqual([r["source"] for r in rows], ["R3", "R3"])
         self.assertEqual(rows[1]["reply"], "Response: 80 nm")
+
+
+class ResponseLetters(unittest.TestCase):
+    def test_dynamic_letter(self):
+        import response_letter as rl
+
+        s, _ = prepare(
+            [
+                file("v1", "A Study\nAuthors: A and B\nParticle size was measured."),
+                file("decision", "R10:\n3. How?\n3. Where?\nEditor:\n1. Clarify."),
+            ]
+        )
+        s["blocks"][2] = "Particle size was measured by light scattering."
+        for task in s["tasks"].values():
+            task.update(links=["2"], reason="internal only")
+        s["rows"][0]["reply"] = "Author text preserved."
+        self.assertEqual(rl.metadata(s)["authors"], "A and B")
+        self.assertEqual([x["code"] for x in rl.plan(s)], ["E.1", "R10.3", "R10.3-2"])
+        for template in [rl.TEMPLATE, Path("missing-template.docx")]:
+            with patch.object(rl, "TEMPLATE", template):
+                d = rl.letter(s, audit(s))
+                text = "\n".join(p.text for p in d.paragraphs)
+                self.assertIn("Author text preserved.", text)
+                self.assertIn("by light scattering", text)
+                self.assertIn("paragraph 3", text)
+                self.assertNotIn("internal only", text)
+                self.assertEqual(
+                    [t.cell(1, 0).text for t in d.tables],
+                    ["1. Clarify.", "3. How?", "3. Where?"],
+                )
+                self.assertNotIn("[Paste", d._element.xml)
+        self.assertFalse(s["rows"][2]["reply"])
