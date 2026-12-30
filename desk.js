@@ -100,8 +100,10 @@ function openProject(k) {
   location.hash = k;
   location.reload();
 }
+let defaultRoot = "";
 async function home() {
   const list = await api("/api/list");
+  defaultRoot = list.root;
   actions = [];
   shell.innerHTML = `<main class="hub"><div class="heading"><div><h1>Draftfolio</h1><p>每次返修都是一个独立项目，稿件、审稿意见和回复保存在本机。</p></div>
  <div class="bar"><input type="search" id="search" placeholder="搜索项目" aria-label="搜索项目">
@@ -158,7 +160,7 @@ function editProject(p) {
   );
 }
 function createProject() {
-  shell.innerHTML = `<main class="importer">${button("← 我的项目", home)}<div class="card"><h2>新建返修项目</h2><input id="name" maxlength="100" placeholder="项目名称"><textarea id="description" maxlength="300" placeholder="项目描述（可选）"></textarea><small>至少选择一份稿件。支持 DOCX、UTF-8 TXT 和 MD。附件另支持 PDF、PNG、JPG。</small>
+  shell.innerHTML = `<main class="importer">${button("← 我的项目", home)}<div class="card"><h2>新建返修项目</h2><input id="name" maxlength="100" placeholder="项目名称"><textarea id="description" maxlength="300" placeholder="项目描述（可选）"></textarea>${folderInput(defaultRoot)}<small>至少选择一份稿件。支持 DOCX、UTF-8 TXT 和 MD。附件另支持 PDF、PNG、JPG。</small>
  ${Object.entries(roles)
    .map(
      ([k, n]) =>
@@ -214,6 +216,7 @@ async function preview(legacy, demo) {
    "确认导入",
    async () => {
      const input = {
+       location: $("#projectRoot")?.value.trim(),
        summary: $("#description")?.value || "",
        ...data,
        name:
@@ -296,7 +299,7 @@ function render() {
         (!severity || severity === r.severity) &&
         (!category || category === r.category),
     );
-  shell.innerHTML = `<header>${brand}<span class="projectName">${esc(projectName)}</span> ${button("项目", () => openProject(""))}${button("原件与历史", versions)}${button("已有回复 " + s.letter.filter((l) => !l.assigned).length, inbox)}${button("MCP 工具", () => showServices(false))}${button("审稿回信", responsePanel)}${button("核查与导出", auditPanel)}</header>
+  shell.innerHTML = `<header>${brand}<span class="projectName">${esc(projectName)}</span> ${button("项目", () => openProject(""))}${button("工作目录", projectFolder)}${button("原件与历史", versions)}${button("已有回复 " + s.letter.filter((l) => !l.assigned).length, inbox)}${button("MCP 工具", () => showServices(false))}${button("审稿回信", responsePanel)}${button("核查与导出", auditPanel)}</header>
  <div id="tools" class="bar">待处理 ${rs.filter(err).length}/${rs.length}　独立任务 ${ts.filter((k) => !s.tasks[k].ok).length}/${ts.length}　未确认回复 ${rs.filter((r) => !r.approved).length}　待备材料 ${ts.filter((k) => s.tasks[k].material && !s.tasks[k].ok).length}　阻断 ${issues.length}
  ${!s.coverage ? '<b class="warn">覆盖未知</b>' : ""}</div>
  <div id="desk"><article><div class="bar sticky">${[
@@ -781,7 +784,7 @@ function addComment() {
 }
 const configApi = (op, data) => api("/api/settings/" + op, data);
 function tabs(current) {
-  return `<div class="bar tabs">${button("API 接入", showSettings, current === "api" ? "active" : "")}${button("MCP 服务", () => showServices(true), current === "mcp" ? "active" : "")}</div>`;
+  return `<div class="bar tabs">${button("API 接入", showSettings, current === "api" ? "active" : "")}${button("MCP 服务", () => showServices(true), current === "mcp" ? "active" : "")}${button("工作目录", storageSettings, current === "storage" ? "active" : "")}</div>`;
 }
 async function showSettings() {
   const { api: a, hasKey } = await configApi("get");
@@ -1094,5 +1097,56 @@ async function responsePanel() {
  }</div>`,
    )
    .join("")}`,
+  );
+}
+function folderInput(path) {
+  return `<label>项目存放位置</label><div class="bar"><input id="projectRoot" style="flex:1;min-width:12em" value="${esc(path)}" placeholder="输入本机文件夹路径">${button(
+    "选择文件夹",
+    async () => {
+      const { path } = await api("/api/pick");
+      if (path) $("#projectRoot").value = path;
+    },
+  )}</div><small>在所选位置自动创建「项目名-独立编号」子文件夹，避免混入其他文件。</small>`;
+}
+async function storageSettings() {
+  const { path } = await api("/api/storage");
+  popup(
+    "设置",
+    tabs("storage") +
+      `<section class="preferences">${folderInput(path)}
+ <p>此设置只影响新项目。已有项目可在工作台单独更换位置。</p>
+ <p>项目文件夹含原件 Originals、工作稿 Working、版本 History 和导出 Exports。工作稿是自动更新的副本，请在工作台编辑。项目数据库仍保留在程序目录。</p>
+ ${button(
+   "保存默认目录",
+   async () => {
+     const saved = await api("/api/storage", {
+       path: $("#projectRoot").value.trim(),
+     });
+     defaultRoot = saved.path;
+     modal.close();
+   },
+   "primary",
+ )}</section><hr>${button("退出程序", async () => {
+   if (!confirm("保存好所有窗口的内容后再退出。确定停止本机服务？")) return;
+   await api("/api/quit");
+   modal.close();
+   shell.innerHTML = "<main><h2>Draftfolio 已退出</h2>可以关闭此页面。</main>";
+ })}`,
+  );
+}
+async function projectFolder() {
+  const { path } = await api("folder");
+  popup(
+    "工作目录",
+    `<div class="task"><pre>${esc(path)}</pre>${button("打开文件夹", () => api("folder", { open: true }), "primary")}</div>
+ <p>工作稿和逐条回复自动保存在 Working，下载回信或导出整套材料时，文件也会保存在 Exports。</p>
+ <details><summary>更换项目位置</summary>${folderInput("")}
+ <p>会重新生成原件、工作稿和历史，并复制原目录中可用的导出文件。原目录保留，手动添加的其他文件请自行核对。</p>
+ ${button("保存新位置", async () => {
+   const location = $("#projectRoot").value.trim();
+   if (!location) throw Error("请选择文件夹");
+   await api("folder", { location });
+   await projectFolder();
+ })}</details>`,
   );
 }

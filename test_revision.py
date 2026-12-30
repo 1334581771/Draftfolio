@@ -160,7 +160,7 @@ class Revision(unittest.TestCase):
 
     def test_legacy(self):
         with tempfile.TemporaryDirectory() as path, patch.object(
-            app, "ROOT", Path(path)
+            app, "DB", Path(path) / "revisedesk.sqlite3"
         ):
             folder = Path(path) / "projects" / "old"
             folder.mkdir(parents=True)

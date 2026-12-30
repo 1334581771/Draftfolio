@@ -8,7 +8,7 @@ if errorlevel 1 (
   exit /b 1
 )
 for %%P in (8766 8767 8768 8769) do (
-  python -c "import urllib.request as u,json;d=json.load(u.urlopen('http://127.0.0.1:%%P/health',timeout=1));assert d.get('app')=='ReviseDesk' and d.get('letters')" 2>nul
+  python -c "import urllib.request as u,json;d=json.load(u.urlopen('http://127.0.0.1:%%P/health',timeout=1));assert d.get('app')=='ReviseDesk' and d.get('folders')" 2>nul
   if not errorlevel 1 (
     start "" "http://127.0.0.1:%%P/"
     exit /b 0

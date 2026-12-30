@@ -12,9 +12,14 @@ from docx.shared import Pt
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-_local_name = Path(__file__).parent / ".letter_check" / "template-name.txt"
-TEMPLATE = Path(__file__).with_name(
-    _local_name.read_text("utf8").strip() if _local_name.exists() else "response-template.docx"
+import os
+
+_home = Path(os.environ.get("DRAFTFOLIO_HOME", Path(__file__).parent))
+_local_name = _home / ".letter_check" / "template-name.txt"
+TEMPLATE = _home / (
+    _local_name.read_text("utf8").strip()
+    if _local_name.exists()
+    else "response-template.docx"
 )
 FIELDS = {
     "title": "Manuscript title",

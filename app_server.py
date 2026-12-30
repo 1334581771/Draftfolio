@@ -6,11 +6,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 from urllib.error import HTTPError
 from contextlib import closing
-import connections
+import connections, workspace, os, threading
 from revision import prepare, uid, check, audit, export, base64
 
 ROOT = Path(__file__).resolve().parent
-DB = ROOT / "revisedesk.sqlite3"
+HOME = Path(os.environ.get("DRAFTFOLIO_HOME", ROOT))
+DB = HOME / "revisedesk.sqlite3"
 TOKEN = secrets.token_hex()
 
 
@@ -19,6 +20,8 @@ def init():
         db.executescript("""
         CREATE TABLE IF NOT EXISTS projects(pid PRIMARY KEY,name,fingerprint UNIQUE);
         CREATE TABLE IF NOT EXISTS descriptions(pid PRIMARY KEY,summary TEXT);
+        CREATE TABLE IF NOT EXISTS preferences(key PRIMARY KEY,value TEXT);
+        CREATE TABLE IF NOT EXISTS folders(pid PRIMARY KEY,path TEXT);
         CREATE TABLE IF NOT EXISTS originals(pid,hash,body,PRIMARY KEY(pid,hash));
         CREATE TABLE IF NOT EXISTS versions(pid,v,request,event,state,created DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(pid,v),UNIQUE(pid,request));
         """)
@@ -27,8 +30,8 @@ def init():
 def legacy():
     return {
         p.parent.name: p.parent
-        for p in (ROOT / "projects").glob("*/workbench_data.json")
-        if p.resolve().is_relative_to((ROOT / "projects").resolve())
+        for p in (DB.parent / "projects").glob("*/workbench_data.json")
+        if p.resolve().is_relative_to((DB.parent / "projects").resolve())
     }
 
 
@@ -126,6 +129,15 @@ def validate(old, s):
 
 
 def handle(db, path, p):
+    if path == "/api/storage":
+        if "path" in p:
+            base = workspace.parent(p["path"])
+            db.execute(
+                "INSERT OR REPLACE INTO preferences VALUES('root',?)", (str(base),)
+            )
+        return dict(path=str(workspace.root(db)))
+    if path == "/api/pick":
+        return dict(path=workspace.pick())
     if path.startswith("/api/settings/"):
         return connections.settings(path.split("/")[-1], p)
     if path == "/api/list":
@@ -151,7 +163,7 @@ def handle(db, path, p):
                     color=(color - 1) % 6,
                 )
             )
-        return dict(projects=cards, legacy=list(legacy()))
+        return dict(projects=cards, legacy=list(legacy()), root=str(workspace.root(db)))
     if path == "/api/metadata":
         name = p["name"].strip()
         check(name and len(name) <= 100, "请输入项目名称")
@@ -165,6 +177,7 @@ def handle(db, path, p):
             "INSERT OR REPLACE INTO descriptions VALUES(?,?)",
             (p["pid"], p["summary"][:300]),
         )
+        workspace.sync(db, p["pid"])
         return {}
     if path in ("/api/preview", "/api/projects"):
         s, blobs = migrate(p["legacy"]) if p.get("legacy") else prepare(p["files"])
@@ -199,12 +212,23 @@ def handle(db, path, p):
             "INSERT INTO versions(pid,v,request,event,state) VALUES(?,1,?,?,?)",
             (pid, p["requestId"], "导入", json.dumps(s, ensure_ascii=False)),
         )
+        workspace.sync(db, pid, p.get("location") or None)
         return dict(pid=pid)
     m = re.fullmatch("/p/([a-f0-9]{32})/api/v2/(.+)", path)
     check(m and p["roundId"] == 1, "旧版接口已停用，请使用 2.0")
     pid, op = m.groups()
     v, s = load(db, pid)
+    if op == "folder":
+        directory = workspace.current(db, pid)
+        if p.get("location") or not directory:
+            directory = workspace.sync(db, pid, p.get("location") or None)
+        if p.get("open"):
+            check(directory.is_dir(), "工作目录不可用")
+            os.startfile(str(directory))
+        return dict(path=str(directory))
     if op == "workspace":
+        if not workspace.current(db, pid):
+            workspace.sync(db, pid)
         return dict(
             state=s,
             name=db.execute("SELECT name FROM projects WHERE pid=?", (pid,)).fetchone()[
@@ -261,8 +285,8 @@ def handle(db, path, p):
         if op == "letter-docx":
             buf = io.BytesIO()
             rl.letter(s, audit(s)).save(buf)
-            return buf.getvalue()
-        return export(s, v)
+            return workspace.output(db, pid, v, buf.getvalue())
+        return workspace.output(db, pid, v, export(s, v), True)
     if op in ("probe", "proposals"):
         a = connections.read()["api"]
         model = connections.active(a)["id"]
@@ -383,6 +407,7 @@ def handle(db, path, p):
         "INSERT INTO versions(pid,v,request,event,state) VALUES(?,?,?,?,?)",
         (pid, v + 1, rid, event, json.dumps(s, ensure_ascii=False)),
     )
+    workspace.sync(db, pid)
     return dict(version=v + 1)
 
 
@@ -414,7 +439,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if self.valid() and path == "/health":
             return self.send(
-                dict(app="ReviseDesk", version=2, settings=True, letters=True)
+                dict(
+                    app="ReviseDesk",
+                    version=2,
+                    settings=True,
+                    letters=True,
+                    folders=True,
+                    instance=os.getenv("DRAFTFOLIO_INSTANCE", ""),
+                )
             )
         if self.valid() and path in ("/", "/desk.js"):
             if path == "/":
@@ -441,8 +473,25 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers["Content-Length"])
             check(0 < n <= 64000000, "请求过大")
             p = json.loads(self.rfile.read(n))
+            if self.path == "/api/quit":
+                self.send({})
+                threading.Thread(target=self.server.shutdown).start()
+                return
             with closing(sqlite3.connect(DB, timeout=10)) as db, db:
-                if self.path.endswith(("/save", "/restore", "/projects")):
+                if self.path.endswith(
+                    (
+                        "/save",
+                        "/restore",
+                        "/projects",
+                        "/folder",
+                        "/metadata",
+                        "/attachment",
+                        "/external",
+                        "/add",
+                        "/exports",
+                        "/letter-docx",
+                    )
+                ):
                     db.execute("BEGIN IMMEDIATE")
                 result = handle(db, self.path, p)
             self.send(
@@ -458,7 +507,7 @@ class Handler(BaseHTTPRequestHandler):
         except HTTPError as e:
             self.send("服务返回 HTTP " + str(e.code), 502)
         except OSError:
-            self.send("连接失败或超时，请检查服务及端口。未自动重试。", 502)
+            self.send("无法完成操作，请检查工作目录、文件占用或服务连接。", 502)
         except Exception as e:
             self.send(
                 (

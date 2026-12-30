@@ -2,9 +2,41 @@
 
 本地论文返修工作台。将编辑和审稿人的意见与正文、证据和逐条回复放在一起，跟踪每轮返修的进度。支持离线手工处理、可选的模型 API 和 HTTP MCP 工具。
 
+**[下载 Windows x64 版 Draftfolio.exe](https://github.com/1334581771/Draftfolio/releases/latest/download/Draftfolio.exe)** · [版本说明与 SHA-256 校验值](https://github.com/1334581771/Draftfolio/releases/latest) · [从源码运行](#从源码运行)
+
 ![合成项目首页](samples/dashboard.png)
 
-## 快速开始
+## Windows 单文件版
+
+1. 下载 Release 附件中的 **Draftfolio.exe**。使用单文件版无需安装 Python、Go 或下载源码。
+2. 将 EXE 放入一个专用、可写的本机文件夹，双击启动。工作台会在默认浏览器中打开。首次体验可以直接选择「载入 PDI 演示材料」。
+3. 在首页右上角打开「设置 → 工作目录」，选择项目文件夹的默认存放位置。也可以在新建项目时单独指定。
+4. 退出时使用「首页 → 设置 → 工作目录 → 退出程序」。仅关闭浏览器不会停止本机服务。
+
+**升级前备份**：保存正在编辑的内容并退出旧服务。备份程序旁的 `revisedesk.sqlite3` 和各项目目录，再把新 EXE 放入原程序文件夹。仅复制 EXE 到空目录会打开独立项目库。
+
+程序使用 Go 启动器和内置 Python 引擎，首次运行时解包到 `%LOCALAPPDATA%/Draftfolio/runtime`。当前 Windows 版本未进行代码签名。可在下载目录打开 PowerShell，运行以下命令，将输出与同一 Release 中的 `SHA256SUMS.txt` 对照。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\Draftfolio.exe
+```
+
+## 工作目录
+
+- 首页右上角「设置 → 工作目录」可选择默认存放位置，也可以输入本机绝对路径。默认使用程序旁的 `DraftfolioProjects`。变更默认位置只影响之后创建的项目及尚未分配目录的旧项目。
+- 「新建项目」可为本次返修另选位置。程序会创建带独立编号的项目子目录。旧项目首次打开时自动生成文件夹。修改项目名称不会更改路径。
+- 项目顶部「工作目录」可打开文件夹，或选择新位置。换位置时从数据库重新生成材料及历史，复制可读取的 Exports，保留原目录。手动添加到其他位置的文件不会迁移。
+
+| 子目录 | 内容 |
+|---|---|
+| Originals | 导入稿件、决定信、回复信及附件的原始副本 |
+| Working | 保存时更新的正文和逐条回复文本，请勿直接编辑这些自动生成的副本 |
+| History | 每次保存的版本快照，含意见、任务、证据和回复 |
+| Exports | 按版本和时间分开的回信、ZIP、解压后的 Word 及核查表 |
+
+点击下载也会触发浏览器下载。项目文件夹是可查阅的副本，工作台仍以程序旁的 `revisedesk.sqlite3` 为主数据库。移动应用时请在退出后同时保留数据库和各项目目录。文件未加密，请勿选择公开同步目录。
+
+## 从源码运行
 
 推荐使用 Windows 和 Python 3.12。在 PowerShell 中运行以下命令。
 
@@ -62,6 +94,18 @@ python app_server.py --open-browser
 ## 开发验证
 
 运行 `python -m unittest -v`。端到端测试另需 Edge 与 Python playwright，先运行 `python sample.py`，再执行 `python smoke_ui.py` 和 `python smoke_settings.py`，使用临时数据库。sample.py 仅用于重新生成合成样例，会写入 samples。验收边界见 TEST_REPORT.md。
+
+## 构建 Windows x64 可执行文件
+
+准备 Go 和 Python 3.12，在 Windows 项目根目录用 PowerShell 执行以下命令。
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt pyinstaller==6.22.0
+./desktop/build.ps1 -Python "$PWD/.venv/Scripts/python.exe"
+```
+
+生成的 `Draftfolio.exe` 仅含程序和依赖。开发测试可在安装 playwright 和 Edge 后执行 `python sample.py` 和 `python desktop/test_exe.py`。
 
 ## 许可证
 
