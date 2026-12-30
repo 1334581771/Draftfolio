@@ -573,9 +573,30 @@
     .letterFields label:first-child {
       grid-column: 1/-1;
     }
+    dialog.intake{width:min(1440px,97vw);max-width:none;height:94vh;max-height:none;box-sizing:border-box;padding:0;overflow:hidden;color:#233951}
+    dialog.intake[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+    .ri-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:11px 17px;border-bottom:1px solid #dae4e5;background:white}
+    .ri-bar b{margin-right:auto}.ri-bar small{font-size:13px}
+    .ri-grid{display:grid;min-height:0;grid-template-columns:minmax(240px,32%) minmax(0,1fr)}
+    .ri-source,.ri-main{min-height:0;overflow:auto;padding:0 16px 12px}
+    .ri-main{background:#f2f6f7}
+    .ri-source textarea{font-size:15px;line-height:1.65;min-height:120px;height:calc(100% - 114px);resize:none}
+    .ri-card{margin:10px 0;padding:13px;border-radius:12px;background:white;border:1px solid #cedbdf;border-left:4px solid #058578;scroll-margin:100px}
+    .ri-card.note{border-left-color:#9bacbd;background:#f9fbfd}
+    .ri-card.warned{border-left-color:#d8982c}
+    .ri-card:focus-within{border-color:#169a90;box-shadow:0 0 0 2px #8dcac5}
+    .ri-card textarea{font-size:15px;min-height:74px;line-height:1.5;margin:8px 0}
+    .ri-card input,.ri-bar input{width:76px;padding:6px}
+    .ri-card input.ri-no{width:104px}
+    .ri-card .bar{gap:6px;margin:0}.ri-card button{font-size:12px;padding:5px 8px}
+    .ri-tools{background:#f2f6f7;position:sticky;top:0;z-index:1;padding:10px 0}
+    .ri-source small{display:block;margin:8px 0}
+    .ri-grid button{white-space:nowrap}
+    @media(max-width:780px){.ri-grid{display:block;overflow:auto}.ri-source{height:195px}.ri-main{overflow:visible}.ri-tools{position:static}}
   </style>
   <div id="shell"></div>
   <dialog></dialog>
   <div id="notice"></div>
+  <script src="/review.js"></script>
   <script src="/desk.js"></script>
 </html>

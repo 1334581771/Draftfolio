@@ -2,7 +2,7 @@ param([string]$Python="python")
 $ErrorActionPreference="Stop"
 Push-Location (Split-Path $PSScriptRoot)
 try {
-    & $Python -m PyInstaller --noconfirm --clean --log-level WARN --onedir --noupx --name engine --distpath build/payload --specpath build --workpath build/temp --add-data "$PWD/desk.js:." --add-data "$PWD/onboarding.html:." "$PWD/app_server.py"
+    & $Python -m PyInstaller --noconfirm --clean --log-level WARN --onedir --noupx --name engine --distpath build/payload --specpath build --workpath build/temp --add-data "$PWD/desk.js:." --add-data "$PWD/review.js:." --add-data "$PWD/onboarding.html:." "$PWD/app_server.py"
     if ($LASTEXITCODE) { throw "PyInstaller failed" }
     & $Python -c "import shutil;shutil.make_archive('desktop/engine','zip','build/payload/engine')"
     if ($LASTEXITCODE) { throw "Packaging failed" }

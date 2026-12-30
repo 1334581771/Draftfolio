@@ -105,7 +105,7 @@ async function home() {
   const list = await api("/api/list");
   defaultRoot = list.root;
   actions = [];
-  shell.innerHTML = `<main class="hub"><div class="heading"><div><h1>Draftfolio</h1><p>每次返修都是一个独立项目，稿件、审稿意见和回复保存在本机。</p></div>
+  shell.innerHTML = `<main class="hub"><div class="heading"><div><h1>Draftfolio <small>v0.2.0</small></h1><p>每次返修都是一个独立项目，稿件、审稿意见和回复保存在本机。</p></div>
  <div class="bar"><input type="search" id="search" placeholder="搜索项目" aria-label="搜索项目">
  ${button("新建项目", createProject, "primary")}<button class="gear" title="设置" aria-label="设置" data-action="${actions.push(showSettings) - 1}"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2h4l.6 2.6 2 .9 2.4-1.2 2.3 3.6-2 2 .1 3.6 2 2-2.4 4-2.6-1-1.9 1L14 22h-4l-.6-2.6-2-.9-2.4 1.2-2.4-4 2-2v-3.4l-2-2L5 4.4l2.5 1.1 2-.9z"/><circle cx="12" cy="12" r="3.3"/></svg></button></div></div>
  <section id="cards"></section><div class="extras">${button("载入 PDI 演示材料", () => preview(null, true))} ${list.legacy.map((n) => button("从旧版复制 · " + n, () => preview(n))).join("")}</div></main>`;
@@ -167,10 +167,10 @@ function createProject() {
        `<label>${n}<input type=file id="${k}" ${k === "attachment" ? "multiple" : ""}></label>`,
    )
    .join("")}
- <textarea id="paste" placeholder="也可在此粘贴决定信（优先使用所选文件）"></textarea>${button("预览并核对来源 →", () => preview(), "primary")}</div>
+ <textarea id="paste" placeholder="也可在此粘贴决定信（优先使用所选文件）"></textarea><div class="bar">${button("逐条录入",()=>preview(null,false,true))}${button("预览并核对来源 →", () => preview(), "primary")}</div><small>只需稿件即可手动录入。支持改归属、原号、分段和载入草稿。</small></div>
 </main>`;
 }
-async function preview(legacy, demo) {
+async function preview(legacy, demo, manual=false) {
   let files = [];
   async function add(role, file) {
     if (file.size > 24000000) throw Error("单文件限 24 MB");
@@ -201,6 +201,20 @@ async function preview(legacy, demo) {
   }
   const data = { files, legacy },
     x = await api("/api/preview", data);
+  if(!legacy && !demo) {
+    return reviewEditor({
+      start:manual?[]:x.rows, original:x.decisionText, mode:"new", add:manual,
+      onSave:async (records,reviewReference)=>{
+        const input={...data,reviewRecords:records,reviewReference,docs:x.docs,
+          name:$("#name").value.trim()||files[0].name,location:$("#projectRoot").value.trim(),
+          summary:$("#description").value};
+        let result=await api("/api/projects",input);
+        if(result.duplicate && confirm("有相同材料。新建独立项目？取消则打开已有项目。"))
+          result=await api("/api/projects",{...input,separate:true});
+        openProject(result.pid);
+      }
+    });
+  }
   popup(
     "核对来源 · " + x.rows.length + " 条记录",
     `<p class="warn">${legacy ? "旧版仅复制段落、修改文本、意见与回复。原库保留历史与附件，来源须重核。" : ""}${x.coverage ? "" : "无决定信，覆盖范围未知。"} 请核对分段及 E1/E2 含义。未知填 ?。Word 仅读取可见文本，修订与复杂对象需人工核对。</p>
@@ -245,12 +259,12 @@ const comments = () => s.rows.filter((r) => r.kind === "comment");
 const tasks = () => [
   ...new Set(comments().flatMap((r) => r.requirements.map((q) => q.task))),
 ];
-const tag = (r) =>
-  r.source +
-  "-C" +
-  (r.num || s.rows.filter((a) => a.source === r.source).indexOf(r) + 1) +
-  " · L" +
-  r.start;
+const tag = (r) => {
+  const group=s.rows.filter(a=>a.source===r.source && a.kind===r.kind);
+  const code=r.kind==="note" ? "背景"+(group.indexOf(r)+1) : r.num ? "C"+r.num :
+    "U"+(group.filter(a=>!a.num).indexOf(r)+1);
+  return r.source+"-"+code+" · "+(r.start?"L"+r.start:"手录");
+};
 const err = (r) => issues.find(([k]) => k === r.id)?.[1];
 async function refresh() {
   const data = await api("workspace");
@@ -348,7 +362,7 @@ function render() {
        }</small>${view === "差异" ? diff(i) : esc(view === "导入稿" ? s.base[i] : w)}</div>`,
    )
    .join("")}</article>
- <aside><div class="bar">${button("补录意见", addComment)}${select(
+ <aside><div class="bar">${button("补录意见", ()=>editReviewList(true))}${button("意见纠错",()=>editReviewList(false))}${select(
    [
      ["", "全部来源"],
      ["pending", "未完成"],
@@ -417,6 +431,7 @@ function detail() {
    r.kind === "note"
      ? ""
      : `<p class="warn">${esc(err(r) || "已核对")}</p>
+ ${r.requirementsReview?'<p class="warn">原意见已修改，请核对原有证据和子要求，必要时补录。</p>'+button("已核对原有要求",()=>change(r,"requirementsReview",false)):""}
  <div class="bar"><b>子要求与证据</b>${button("新增要求", () => {
    const title = prompt("子要求");
    if (title) {
@@ -444,7 +459,7 @@ function detail() {
  <blockquote>${esc(r.reply || "尚无回复")}</blockquote>
  <div class="bar">${button(r.approved ? "解锁复核" : "编辑回复", () => (r.approved ? change(r, "approved", false) : edit("编辑独立回复", r.reply, (x) => change(r, "reply", x))))}
  ${button("已有回复", inbox)}${button("AI 提议", assistant)}
- ${!r.approved && r.reply.trim() && r.requirements.every((q) => s.tasks[q.task].ok) ? button("确认回复", () => change(r, "approved", true), "primary") : ""}</div>`
+ ${!r.requirementsReview && !r.approved && r.reply.trim() && r.requirements.every((q) => s.tasks[q.task].ok) ? button("确认回复", () => change(r, "approved", true), "primary") : ""}</div>`
  }`;
 }
 function fresh(title) {
@@ -773,14 +788,16 @@ function external() {
   );
 }
 
-function addComment() {
-  edit("补录原文 · 保存后请调整来源", "", async (text) => {
-    await api("add", { text });
-    modal.close();
-    filter = severity = category = "";
-    await refresh();
-    go(s.rows.at(-1));
-  });
+async function editReviewList(add){
+ const details=await api("review-input");
+ reviewEditor({start:s.rows, original:details.text, locked:details.locked,
+    mode:pid, focusId:row?.id, add,
+    onSave:async (records,reviewReference)=>{
+      await api("correct-reviews",{records,reviewReference});
+      modal.close();filter=severity=category="";
+      await refresh();
+      if(add && s.rows.length)go(s.rows.at(-1));
+    }});
 }
 const configApi = (op, data) => api("/api/settings/" + op, data);
 function tabs(current) {

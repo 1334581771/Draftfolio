@@ -1,5 +1,6 @@
 """ReviseDesk 2 local single-user service."""
 
+import review_input
 import argparse, json, sqlite3, webbrowser, secrets, re
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -110,6 +111,10 @@ def validate(old, s):
             t["ok"] = False
     for a, b in zip(old["rows"], s["rows"]):
         check(all(a[k] == b[k] for k in ("id", "text", "start", "end", "label", "num")))
+        if a["requirements"] != b["requirements"]:
+            b["customRequirements"] = True
+        if a["kind"] != b["kind"]:
+            b["role"] = "other" if b["kind"] == "note" else "comment"
         if any(
             a[k] != b[k]
             for k in (
@@ -182,11 +187,32 @@ def handle(db, path, p):
     if path in ("/api/preview", "/api/projects"):
         s, blobs = migrate(p["legacy"]) if p.get("legacy") else prepare(p["files"])
         if path.endswith("preview"):
-            return s
+            from revision import unpack
+            decision = next((f for f in p.get("files", []) if f["role"]=="decision"), None)
+            return dict(s, decisionText=unpack(decision)[2] if decision else "")
+        if "reviewRecords" in p:
+            check(not p.get("legacy"), "旧版项目请在导入后纠错")
+            used=set()
+            for row in p["reviewRecords"]:
+                idx=row.pop("initial",None)
+                row["id"]=None
+                if idx is not None:
+                    check(type(idx) is int and 0<=idx<len(s["rows"]) and idx not in used, "原文序号失效")
+                    used.add(idx)
+                    row["id"]=s["rows"][idx]["id"]
+            if p["reviewRecords"] or s["rows"]:
+                review_input.revise(s,p["reviewRecords"])
+            if "decision" not in s["docs"] and p.get("reviewReference"):
+                s["reviewReference"] = p["reviewReference"]
         check(p["docs"] == s["docs"], "材料已变，请重新预览")
         fingerprint = json.dumps(
             {k: v["hash"] for k, v in s["docs"].items()}, sort_keys=True
         ) + (p.get("legacy") or "")
+        if "reviewRecords" in p:
+            import hashlib
+            fields = [[r.get(k) for k in ("source","num","severity","kind","role","text")] for r in s["rows"]]
+            fields.append(s.get("reviewReference", ""))
+            fingerprint += hashlib.sha256(json.dumps(fields).encode()).hexdigest()
         if p.get("separate"):
             fingerprint += ":" + p["requestId"]
         found = db.execute(
@@ -194,7 +220,7 @@ def handle(db, path, p):
         ).fetchone()
         if found:
             return dict(pid=found[0], duplicate=True)
-        for r, src in zip(s["rows"], p["sources"], strict=True):
+        for r, src in zip(s["rows"], [r["source"] for r in s["rows"]] if "reviewRecords" in p else p["sources"], strict=True):
             check(re.fullmatch(r"[ERO][1-9]\d*|\?", src), "来源应为 E1、R1、O1 或 ?")
             r["source"] = src
         pid = uid()
@@ -309,7 +335,20 @@ def handle(db, path, p):
             and 0 <= p["blockId"] < len(s["blocks"])
         )
         return dict(result=connections.generate(a, p))
-    if op == "add":
+    if op == "review-input":
+        from revision import unpack
+        text = s.get("reviewReference", "")
+        if "decision" in s["docs"]:
+            f = s["docs"]["decision"]
+            raw = db.execute("SELECT body FROM originals WHERE pid=? AND hash=?", (pid,f["hash"])).fetchone()[0]
+            text=unpack(dict(role="decision",name=f["name"],data=base64.b64encode(raw)))[2]
+        return dict(text=text, locked=sorted(review_input.protected(s)))
+    if op == "correct-reviews":
+        review_input.revise(s,p["records"])
+        if "decision" not in s["docs"] and p.get("reviewReference") and not s.get("reviewReference"):
+            s["reviewReference"] = p["reviewReference"]
+        event="意见录入与归属核对"
+    elif op == "add":
         from revision import task
 
         text = p["text"].strip()
@@ -442,13 +481,14 @@ class Handler(BaseHTTPRequestHandler):
                 dict(
                     app="ReviseDesk",
                     version=2,
+                    release="0.2.0",
                     settings=True,
                     letters=True,
                     folders=True,
                     instance=os.getenv("DRAFTFOLIO_INSTANCE", ""),
                 )
             )
-        if self.valid() and path in ("/", "/desk.js"):
+        if self.valid() and path in ("/", "/desk.js", "/review.js"):
             if path == "/":
                 return self.send(
                     (ROOT / "onboarding.html")
@@ -458,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                     "text/html; charset=utf-8",
                 )
             return self.send(
-                (ROOT / "desk.js").read_bytes(), 200, "text/javascript; charset=utf-8"
+                (ROOT / path[1:]).read_bytes(), 200, "text/javascript; charset=utf-8"
             )
         self.send({}, 404)
 
@@ -488,6 +528,7 @@ class Handler(BaseHTTPRequestHandler):
                         "/attachment",
                         "/external",
                         "/add",
+                        "/correct-reviews",
                         "/exports",
                         "/letter-docx",
                     )

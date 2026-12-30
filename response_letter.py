@@ -147,8 +147,11 @@ def plan(s):
             )
         )
         used = set()
-        for idx, r in enumerate(groups[src], 1):
-            code = ("E" if src == "E1" else src) + "." + (r["num"] or str(idx))
+        unnumbered = 0
+        for r in groups[src]:
+            if not r["num"]:
+                unnumbered += 1
+            code = ("E" if src == "E1" else src) + "." + (r["num"] or f"U{unnumbered}")
             unique = code
             n = 2
             while unique in used:

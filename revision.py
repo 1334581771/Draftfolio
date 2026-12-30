@@ -110,14 +110,17 @@ def normalize_reply_tables(body, ns):
                     first.text = prefix + first.text
 
 
-HEADER = r"^(?:comments?\s+(?:from|by)\s+|response\s+to\s+)?(associate editor|handling editor|editor(?:’s|\'s)?|reviewer|referee|审稿人|编辑|[ER]|期刊办公室|editorial office)\s*(?:#|no\.?)?\s*(\d*)\s*(?:comments?)?\s*(?:[:：\-]\s*(.*)|$)"
+HEADER = r"^(?:comments?\s+(?:from|by)\s+|response\s+to\s+)?(associate editor|handling editor|editor(?:’s|\'s)?|reviewer|referee|审稿人|编辑|[ER]|期刊办公室|editorial office|editorial|审稿专家|主编)\s*(?:#|no\.?)?\s*(\d*)\s*(?:comments?)?\s*(?:[:：\-]\s*(.*)|$)"
 NUMBER = (
-    r"^(?:(?:comment|point|意见|问题|C)\s*#?\s*)?[\[(（#]?(\d+)[\])）.:、：\-]\s*(.*)"
+    r"^(?:[.·•-]?\s*(?:comment|point|意见|问题|C)\s*#?\s*)?[\[(（#]?(\d+(?:\.\d+)*)[\])）.:、：\-]\s*(.*)"
 )
 ANSWER = r"^(?:author[s’\' ]*\s*)?(?:response|reply|answer|回复|答复)\s*#?(\d*)\s*[:：]\s*(.*)"
 
 
 def parse(text, letter=False):
+    from review_input import decision_rows, plain
+    if not letter:
+        return decision_rows(text)
     source = "?"
     label = ""
     severity = "未指定"
@@ -127,7 +130,7 @@ def parse(text, letter=False):
         line = line.strip()
         if not line:
             continue
-        m = re.match(HEADER, line, re.I)
+        m = re.match(HEADER, plain(line), re.I)
         if m:
             role, num, line = m.groups()
             label = m[0][: len(m[0]) - len(line or "")].strip()
@@ -289,6 +292,8 @@ def audit(s):
         if r["kind"] == "note":
             continue
         errors = []
+        if r.get("requirementsReview"):
+            errors.append("意见已修改，请核对子要求与原证据")
         if not re.fullmatch("[ERO][1-9][0-9]*", r["source"]):
             errors.append("来源待确认")
         if not r["approved"] or not r["reply"].strip():
