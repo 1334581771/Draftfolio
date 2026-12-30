@@ -1,0 +1,29 @@
+# Local workspaces, manuscripts and secrets
+/projects/
+/backups/
+*.sqlite*
+*.db
+*.dpapi
+.env*
+*.pem
+*.key
+*.docx
+*.pdf
+*.zip
+/samples/*
+!/samples/dashboard.png
+!/samples/settings.png
+# Local archives and legacy entry points
+/v1_archive/
+/ReviseDesk-2.0-preview/
+/ReviseDesk.app/
+/ReviseDesk_2.0_Plan*.md
+/docx_parser.py
+/docx_exporter.py
+/build_workbench.py
+/server.py
+/SKILL.md
+__pycache__/
+*.pyc
+.venv/
+*.log

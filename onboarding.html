@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width"
+  /><meta name="token" content="__TOKEN__" /><title>
+    Draftfolio · 论文返修
+  </title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #182f39;
+      background: #f2f5f6;
+      font:
+        15px/1.65 "Segoe UI",
+        "Microsoft YaHei",
+        sans-serif;
+    }
+    header,
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+    header {
+      background: #16333c;
+      color: white;
+      padding: 14px 3%;
+    }
+    header strong {
+      font: 600 23px Georgia;
+      letter-spacing: 0.3px;
+      margin-right: auto;
+    }
+    main {
+      width: min(1120px, 94%);
+      margin: 5vh auto;
+    }
+    .card,
+    article,
+    aside {
+      background: white;
+      border: 1px solid #dae3e5;
+      border-radius: 12px;
+      padding: 20px;
+      margin: 10px 0;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 6px 0 14px;
+    }
+    small,
+    .muted {
+      color: #58717d;
+    }
+    small {
+      display: block;
+      overflow-wrap: anywhere;
+    }
+    button,
+    select,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+      background: white;
+      border: 1px solid #ccdadf;
+      border-radius: 7px;
+      padding: 6px 10px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+      color: #205761;
+      font-weight: 550;
+    }
+    button:hover,
+    .active {
+      background: #dff2ed;
+      border-color: #47a898;
+    }
+    .primary {
+      background: #08796e;
+      color: white;
+      border-color: #08796e;
+    }
+    .primary:hover {
+      background: #045c53;
+    }
+    textarea {
+      width: 100%;
+      display: block;
+      resize: vertical;
+      margin: 8px 0;
+      min-height: 95px;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      padding: 6px 0;
+    }
+    label {
+      display: block;
+      margin: 12px 0;
+    }
+    label input[type="file"] {
+      display: block;
+      width: 100%;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 24px;
+    }
+    #tools {
+      padding: 10px 2%;
+      background: white;
+      border-bottom: 1px solid #dce6e8;
+    }
+    #desk {
+      display: grid;
+      grid-template-columns: 58% 42%;
+      min-height: 0;
+      flex: 1;
+    }
+    #shell {
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    article,
+    aside {
+      overflow: auto;
+      margin: 8px;
+      scrollbar-gutter: stable;
+    }
+    article {
+      padding: 20px 4%;
+    }
+    .para,
+    blockquote,
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font:
+        17px/1.7 Georgia,
+        "Microsoft YaHei",
+        serif;
+      margin: 12px 0;
+      padding: 10px;
+      border-left: 3px solid transparent;
+    }
+    .para {
+      cursor: pointer;
+    }
+    .para:hover,
+    .selected {
+      background: #ecf7f5;
+      border-color: #078775;
+    }
+    blockquote {
+      background: #f5f7f8;
+      border-color: #7d98a7;
+    }
+    pre {
+      font: inherit;
+      white-space: pre-wrap;
+    }
+    .warn {
+      color: #934509;
+      background: #fff3dd;
+      padding: 8px;
+      border-radius: 6px;
+    }
+    .task {
+      padding: 12px;
+      background: #f3f7f8;
+      border-radius: 9px;
+      margin: 10px 0;
+    }
+    dialog {
+      border: 0;
+      border-radius: 15px;
+      width: min(800px, 95%);
+      color: inherit;
+      max-height: 88vh;
+    }
+    dialog::backdrop {
+      background: #12283470;
+    }
+    dialog .bar:first-child {
+      position: sticky;
+      top: -16px;
+      background: white;
+      padding: 8px 0;
+      z-index: 1;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #dce4e6;
+    }
+    del {
+      color: #a23636;
+    }
+    ins {
+      color: #08796e;
+    }
+    .sticky {
+      position: sticky;
+      top: -20px;
+      background: white;
+      padding: 10px 0;
+      z-index: 1;
+    }
+    #notice {
+      position: fixed;
+      bottom: 14px;
+      left: 20px;
+      background: #173941;
+      color: white;
+      padding: 12px;
+      border-radius: 8px;
+      z-index: 3;
+    }
+    #notice:empty {
+      display: none;
+    }
+    @media (max-width: 800px) {
+      .grid {
+        display: block;
+      }
+      article,
+      aside {
+        padding: 9px;
+        margin: 2px;
+      }
+      #desk {
+        grid-template-columns: 48% 52%;
+      }
+      body {
+        font-size: 13px;
+      }
+    }
+    body {
+      background: #f6f5f2;
+      color: #232831;
+    }
+    .hub {
+      width: min(1360px, 91%);
+      margin: clamp(32px, 8vh, 100px) auto;
+    }
+    .heading,
+    .stats,
+    .meter,
+    .tileTitle {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .heading {
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      margin-bottom: 28px;
+    }
+    .heading h1 {
+      font:
+        700 32px/1.3 "Segoe UI",
+        sans-serif;
+      letter-spacing: -1px;
+      margin: 0 0 6px;
+    }
+    .heading p {
+      margin: 0;
+      color: #68707c;
+    }
+    .heading input {
+      width: 180px;
+    }
+    .hub .primary,
+    .importer .primary {
+      background: #3067d7;
+      border-color: #3067d7;
+    }
+    #cards {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .tile,
+    .addTile {
+      min-height: 224px;
+      border-radius: 14px;
+      transition:
+        transform 0.15s,
+        box-shadow 0.15s;
+    }
+    .tile {
+      position: relative;
+      background: white;
+      box-shadow: 0 2px 9px #2027370d;
+      border: 1px solid #e5e6e7;
+      overflow: hidden;
+    }
+    .tile:before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: 6px;
+      background: var(--tone);
+    }
+    .tone0 {
+      --tone: #346cda;
+    }
+    .tone1 {
+      --tone: #288754;
+    }
+    .tone2 {
+      --tone: #b47719;
+    }
+    .tone3 {
+      --tone: #c4436c;
+    }
+    .tone4 {
+      --tone: #7254c5;
+    }
+    .tone5 {
+      --tone: #188988;
+    }
+    .enter,
+    .enter:hover,
+    .more,
+    .extras button {
+      background: none;
+      border: 0;
+      color: inherit;
+      font-weight: 400;
+    }
+    .enter {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      text-align: left;
+      padding: 24px 19px 16px;
+      gap: 10px;
+    }
+    .tileTitle {
+      width: 100%;
+      padding-right: 25px;
+      font-size: 18px;
+    }
+    .tileTitle svg {
+      width: 34px;
+      height: 34px;
+      flex: none;
+      padding: 7px;
+      border-radius: 9px;
+      color: var(--tone);
+      background: color-mix(in srgb, var(--tone) 11%, white);
+    }
+    .tileTitle b,
+    .projectName {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .summary {
+      color: #656d79;
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      font-size: 14px;
+    }
+    .stats,
+    .meter {
+      width: 100%;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #747d89;
+    }
+    .stats {
+      margin-top: auto;
+      flex-wrap: wrap;
+      gap: 2px;
+    }
+    .meter {
+      color: var(--tone);
+      font-weight: 650;
+      font-size: 13px;
+    }
+    progress {
+      appearance: none;
+      flex: 1;
+      width: 0;
+      border: none;
+      height: 6px;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #eceef1;
+    }
+    progress::-webkit-progress-bar {
+      background: #eceef1;
+    }
+    progress::-webkit-progress-value {
+      background: var(--tone);
+      border-radius: 9px;
+    }
+    progress::-moz-progress-bar {
+      background: var(--tone);
+    }
+    .more {
+      position: absolute;
+      right: 9px;
+      top: 23px;
+      color: #717783;
+      letter-spacing: 1px;
+    }
+    .addTile {
+      background: transparent;
+      color: #69717c;
+      border: 1.5px dashed #c9ccd1;
+    }
+    .addTile:before {
+      content: "+";
+      display: block;
+      font-size: 32px;
+      font-weight: 400;
+    }
+    .addTile:hover,
+    .more:hover,
+    .extras button:hover {
+      background: #eaf0fa;
+      color: #285fbc;
+      border-color: #acc2ee;
+    }
+    .tile:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 18px #20273712;
+    }
+    .extras {
+      margin-top: 20px;
+      font-size: 14px;
+      color: #586477;
+    }
+    .importer {
+      max-width: 680px;
+    }
+    .importer #name {
+      width: 100%;
+    }
+    header {
+      background: #fff;
+      color: #222c39;
+      border-bottom: 1px solid #e0e4e9;
+    }
+    header strong {
+      font: 700 23px "Segoe UI";
+      margin-right: 8px;
+      letter-spacing: -0.6px;
+    }
+    .projectName {
+      margin-right: auto;
+      max-width: 34vw;
+      color: #667180;
+    }
+    @media (max-width: 1180px) {
+      #cards {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 890px) {
+      #cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 590px) {
+      #cards {
+        grid-template-columns: 1fr;
+      }
+      .heading input {
+        width: 150px;
+      }
+    }
+    .gear {
+      display: grid;
+      place-items: center;
+      height: 39px;
+      width: 39px;
+      color: #4a5362;
+    }
+    .tabs {
+      margin: 8px 0 16px;
+    }
+    .preferences {
+      background: #f5f4f0;
+      padding: 20px;
+      border-radius: 13px;
+      border: 1px solid #e9e7e2;
+    }
+    .preferences input:not([type="checkbox"], [type="radio"]),
+    .preferences select {
+      display: block;
+      width: 100%;
+      margin-top: 5px;
+      min-width: 0;
+    }
+    .preferences small {
+      margin: 8px 0 16px;
+    }
+    .modelRow {
+      background: white;
+      border-radius: 10px;
+      margin: 12px 0;
+      padding: 14px;
+      overflow-wrap: anywhere;
+    }
+    .fields {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr 1fr;
+      gap: 10px;
+    }
+    .fields label {
+      min-width: 0;
+      margin: 0;
+    }
+    .preferences .bar {
+      justify-content: space-between;
+    }
+    .footer {
+      position: sticky;
+      bottom: -16px;
+      background: white;
+      padding: 12px 0;
+    }
+    #output,
+    #schema {
+      max-height: 320px;
+      overflow: auto;
+    }
+    #toolDescription {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 680px) {
+      .fields {
+        display: block;
+      }
+      .preferences {
+        padding: 10px;
+      }
+    }
+  </style>
+  <div id="shell"></div>
+  <dialog></dialog>
+  <div id="notice"></div>
+  <script src="/desk.js"></script>
+</html>
