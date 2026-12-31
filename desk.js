@@ -326,8 +326,9 @@ const tag = (r) => {
   return r.source+"-"+code+" · "+(r.start?"L"+r.start:"手录");
 };
 const err = (r) => issues.find(([k]) => k === r.id)?.[1];
-async function refresh() {
-  const data = await api("workspace");
+async function refresh(snapshot) {
+  const data = snapshot || await api("workspace");
+  syncBlocked = false;
   projectName = data.name;
   document.title = projectName + " · Draftfolio";
   s = data.state;
@@ -341,6 +342,7 @@ async function refresh() {
   render();
 }
 async function save(event) {
+  syncBlocked = true;
   await api("save", { event, state: s });
   modal.close();
   await refresh();
@@ -371,10 +373,10 @@ function render() {
       (r) =>
         (!filter || filter === r.source || (filter === "pending" && err(r))) &&
         (!severity || severity === r.severity) &&
-        (!category || category === r.category),
+        (!category || category === r.category) && topicMatches(r),
     );
   shell.innerHTML = `<header>${brand}<span class="projectName">${esc(projectName)}</span> ${button("项目", () => openProject(""))}${button("工作目录", projectFolder)}${button("原件与历史", versions)}${button("已有回复 " + s.letter.filter((l) => !l.assigned).length, inbox)}${button("MCP 工具", () => showServices(false))}${button("审稿回信", responsePanel)}${button("核查与导出", auditPanel)}${button("完全退出", quitApp, "danger")}</header>
- <div id="tools" class="bar">待处理 ${rs.filter(err).length}/${rs.length}　独立任务 ${ts.filter((k) => !s.tasks[k].ok).length}/${ts.length}　未确认回复 ${rs.filter((r) => !r.approved).length}　待备材料 ${ts.filter((k) => s.tasks[k].material && !s.tasks[k].ok).length}　阻断 ${issues.length}
+ <div id="tools" class="bar">${studyBar()}${button('三稿对照',()=>alignPanel())} 待处理 ${rs.filter(err).length}/${rs.length}　独立任务 ${ts.filter((k) => !s.tasks[k].ok).length}/${ts.length}　未确认回复 ${rs.filter((r) => !r.approved).length}　待备材料 ${ts.filter((k) => s.tasks[k].material && !s.tasks[k].ok).length}　阻断 ${issues.length}
  ${!s.coverage ? '<b class="warn">覆盖未知</b>' : ""}</div>
  <div id="desk"><article><div class="bar sticky">${[
    "工作稿",
@@ -419,10 +421,10 @@ function render() {
                  .map(tag)
                  .join(" / "),
              )
-       }</small>${view === "差异" ? diff(i) : esc(view === "导入稿" ? s.base[i] : w)}</div>`,
+       }</small>${view === "差异" ? diff(i) : view === "工作稿" ? bilingual(i,w) : esc(view === "导入稿" ? s.base[i] : w)}</div>`,
    )
    .join("")}</article>
- <aside><div class="bar">${button("补录意见", ()=>editReviewList(true))}${button("意见纠错",()=>editReviewList(false))}${select(
+ <aside>${topicBar()}<div class="bar">${button("补录意见", ()=>editReviewList(true))}${button("意见纠错",()=>editReviewList(false))}${select(
    [
      ["", "全部来源"],
      ["pending", "未完成"],
@@ -457,7 +459,7 @@ function diff(i) {
     (s.original.length ? "V0 同序段落（需核对） · " + esc(seq[0]) + "\n" : "") +
     (seq[1] === seq[2]
       ? esc(seq[2])
-      : `<del>${esc(seq[1])}</del>\n<ins>${esc(seq[2])}</ins>`)
+      : wordDiff(seq[1], seq[2]))
   );
 }
 
@@ -481,12 +483,20 @@ function editBlock() {
   edit(
     "工作稿 P" + (block + 1) + " · 关联任务将重新核对",
     s.blocks[block],
-    (x) => change(s.blocks, block, x),
+    (x) => {
+      const zh = $('#parallelZh').value.trim();
+      if (!zh && s.reading) delete s.reading[block];
+      else if (zh && (zh !== s.reading?.[block]?.zh || $('#verifiedZh').checked))
+        (s.reading ??= {})[block] = {source:x, zh};
+      return change(s.blocks, block, x);
+    },
   );
+  $('#draft').insertAdjacentHTML('afterend', `<label>中文对照（可选，仅作阅读参考）<textarea id="parallelZh" rows="5">${esc(s.reading?.[block]?.zh)}</textarea></label><label><input type="checkbox" id="verifiedZh">已核对原译文仍适用于修改后的正文</label>`);
+  $('#parallelZh').onkeydown = $('#draft').onkeydown;
 }
 function detail() {
   const r = row;
-  return `<h3>${esc(tag(r))}　${esc(r.label)} ${esc(r.legacy)}</h3><blockquote>${esc(r.text)}</blockquote>
+  return `<h3>${esc(tag(r))}　${esc(r.label)} ${esc(r.legacy)}</h3><blockquote>${esc(r.text)}</blockquote>${alignmentDetail(r)}${topicDetail(r)}${studyDetail(r)}
  <div class="bar">${button("调整来源", () => {
    const k = prompt("E1、R1、O1 或 ?", r.source);
    if (k && /^([ERO][1-9]\d*|\?)$/.test(k)) return change(r, "source", k);

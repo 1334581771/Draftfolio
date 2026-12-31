@@ -197,7 +197,10 @@ func runWithTray(cmd *exec.Cmd, url, home string) error {
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	className, _ := syscall.UTF16PtrFromString("DraftfolioTrayClass")
 	wndTitle, _ := syscall.UTF16PtrFromString("Draftfolio")
-	hIcon, _, _ := procLoadIconW.Call(0, idiApplication)
+	hIcon, _, _ := procLoadIconW.Call(hInst, 1)
+	if hIcon == 0 {
+		hIcon, _, _ = procLoadIconW.Call(0, idiApplication)
+	}
 
 	wc := wndClassExW{
 		cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),

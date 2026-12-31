@@ -283,6 +283,7 @@ def protected(s):
     result = set()
     for r in s["rows"]:
         if (r["id"] in claimed or r["reply"] or r["approved"] or r["conflict"]
+                or any(r.get(k) for k in ('topic', 'queued', 'discussion', 'batch', 'insight'))
                 or r["resolution"] or r.get("legacy") or r.get("customRequirements")):
             result.add(r["id"])
         for q in r["requirements"]:
@@ -322,6 +323,7 @@ def revise(s, records):
             if r.get("source") and src != r["source"]:
                 r["label"] = "原来源：" + r["source"]
         if text != r.get("text"):
+            check((r.get('batch') or {}).get('status') != 'pending', '请先审阅或拒绝待审改稿，再修改意见原文')
             if cid in locked:
                 r["requirementsReview"] = True
             else:
